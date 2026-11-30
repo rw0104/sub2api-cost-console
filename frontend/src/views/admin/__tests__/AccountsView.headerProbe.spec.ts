@@ -22,7 +22,7 @@ vi.mock('@/api/admin', () => ({
       getUpstreamBillingProbeSettings: vi.fn().mockResolvedValue({ enabled: true })
     },
     plugins: { list: listPlugins, status: pluginStatus },
-    proxies: { getAll: vi.fn().mockResolvedValue([]) },
+    proxies: { getAllWithCount: vi.fn().mockResolvedValue([]) },
     groups: { getAll: vi.fn().mockResolvedValue([]) }
   }
 }))
