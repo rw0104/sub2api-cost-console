@@ -84,14 +84,19 @@ type openAIWSAcquireRequest struct {
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
-	betaFeatures        string
-	subagent            string
-	codexInstallationID string
-	sessionIDHyphen     string
-	sessionIDUnderscore string
-	threadID            string
-	clientRequestID     string
-	codexWindowID       string
+	betaFeatures                string
+	codexExclude                string
+	codexExcludeStreamFields    string
+	hasCodexExcludeStreamFields bool
+	subagent                    string
+	memgenRequest               string
+	includeTimingMetrics        string
+	codexInstallationID         string
+	sessionIDHyphen             string
+	sessionIDUnderscore         string
+	threadID                    string
+	clientRequestID             string
+	codexWindowID               string
 	// reportedIdentity 是握手头中由请求头覆写变量（{{user_id}} 等）生成的部分。
 	// 握手头建连后不可变，上报身份不同的请求绝不能共用连接，否则用户会被张冠李戴。
 	reportedIdentity string
@@ -2346,36 +2351,52 @@ func sameOpenAIWSPrewarmTarget(a, b openAIWSAcquireRequest) bool {
 		normalizeOpenAIWSHandshakeCompatibility(a.Account, a.Headers) == normalizeOpenAIWSHandshakeCompatibility(b.Account, b.Headers)
 }
 
-func normalizeOpenAIWSBetaFeatures(headers http.Header) string {
-	features := make(map[string]struct{})
+func normalizeOpenAIWSCommaTokenHeader(headers http.Header, headerName string) (string, bool) {
+	tokens := make(map[string]struct{})
+	present := false
 	for name, values := range headers {
-		if !strings.EqualFold(strings.TrimSpace(name), "x-codex-beta-features") {
+		if !strings.EqualFold(strings.TrimSpace(name), headerName) {
 			continue
 		}
+		if len(values) > 0 {
+			present = true
+		}
 		for _, value := range values {
-			for _, feature := range strings.Split(value, ",") {
-				if feature = strings.TrimSpace(feature); feature != "" {
-					features[feature] = struct{}{}
+			for _, token := range strings.Split(value, ",") {
+				if token = strings.TrimSpace(token); token != "" {
+					tokens[token] = struct{}{}
 				}
 			}
 		}
 	}
-	if len(features) == 0 {
-		return ""
+	if len(tokens) == 0 {
+		return "", present
 	}
-	normalized := make([]string, 0, len(features))
-	for feature := range features {
-		normalized = append(normalized, feature)
+	normalized := make([]string, 0, len(tokens))
+	for token := range tokens {
+		normalized = append(normalized, token)
 	}
 	sort.Strings(normalized)
-	return strings.Join(normalized, ",")
+	return strings.Join(normalized, ","), present
+}
+
+func normalizeOpenAIWSBetaFeatures(headers http.Header) string {
+	normalized, _ := normalizeOpenAIWSCommaTokenHeader(headers, "x-codex-beta-features")
+	return normalized
 }
 
 func normalizeOpenAIWSHandshakeCompatibility(account *Account, headers http.Header) openAIWSHandshakeCompatibilityKey {
+	codexExclude, _ := normalizeOpenAIWSCommaTokenHeader(headers, openAICodexExcludeHeader)
+	codexExcludeStreamFields, hasCodexExcludeStreamFields := normalizeOpenAIWSCommaTokenHeader(headers, openAICodexExcludeStreamFieldsHeader)
 	key := openAIWSHandshakeCompatibilityKey{
-		betaFeatures:     normalizeOpenAIWSBetaFeatures(headers),
-		subagent:         strings.TrimSpace(headers.Get(openAISubagentHeader)),
-		reportedIdentity: account.headerOverrideReportedIdentity(headers),
+		betaFeatures:                normalizeOpenAIWSBetaFeatures(headers),
+		codexExclude:                codexExclude,
+		codexExcludeStreamFields:    codexExcludeStreamFields,
+		hasCodexExcludeStreamFields: hasCodexExcludeStreamFields,
+		subagent:                    strings.TrimSpace(headers.Get(openAISubagentHeader)),
+		memgenRequest:               strings.TrimSpace(headers.Get(openAIMemgenRequestHeader)),
+		includeTimingMetrics:        strings.TrimSpace(headers.Get(openAIIncludeTimingMetricsHeader)),
+		reportedIdentity:            account.headerOverrideReportedIdentity(headers),
 	}
 	mode := activeCodexFingerprintMode(account)
 	if mode == codexFingerprintOff {

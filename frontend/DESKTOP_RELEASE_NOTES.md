@@ -4,7 +4,7 @@
 
 - 合并 Sub2API v0.2.26。修复 Chat Completions、Responses 和 Anthropic 互转时的并行工具调用、工具参数解析和用量统计。
 - 渠道可选择向用户显示实际响应模型，默认关闭。管理员可以在账号今日统计和用量趋势中查看上游错误次数，并在代理列表中查看出口 IP 和最近检测时间。
-- Codex 账号可以指定支持图片输入的模型，内置提示词同步到 Codex CLI 0.172.0。支持 Kimi K3.1 Pro 路由和参考定价。
+- Codex 账号可以指定支持图片输入的模型，内置提示词同步到 Codex CLI 0.172.0，并提前兼容 Codex 0.173/0.174 新增的 Responses 流精简与兼容请求头（`x-codex-exclude`、`x-codex-exclude-stream-fields`、`x-openai-memgen-request`、`x-responsesapi-include-timing-metrics`）以及 WS v2 握手 `X-Reasoning-Included` 透传。支持 Kimi K3.1 Pro 路由和参考定价。
 - 减少长会话和大请求的内存占用。Antigravity 账号配额耗尽时会立即冷却，并尝试切换账号。[Sub2API v0.2.26 更新说明](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.26)
 
 ## 当前兼容内核

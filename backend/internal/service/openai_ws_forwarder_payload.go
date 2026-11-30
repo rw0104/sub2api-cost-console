@@ -103,8 +103,29 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 				headers.Add("x-codex-beta-features", value)
 			}
 		}
+		for _, value := range c.Request.Header.Values(openAICodexExcludeHeader) {
+			if value = strings.TrimSpace(value); value != "" {
+				headers.Add(openAICodexExcludeHeader, value)
+			}
+		}
+		// Codex 0.173+ uses x-codex-exclude-stream-fields with an explicit empty value to opt out
+		// of default stream field exclusions, so preserve presence even when the value is blank.
+		if values := c.Request.Header.Values(openAICodexExcludeStreamFieldsHeader); len(values) > 0 {
+			addedNonEmpty := false
+			for _, value := range values {
+				if value = strings.TrimSpace(value); value != "" {
+					headers.Add(openAICodexExcludeStreamFieldsHeader, value)
+					addedNonEmpty = true
+				}
+			}
+			if !addedNonEmpty {
+				headers.Set(openAICodexExcludeStreamFieldsHeader, "")
+			}
+		}
 		for _, name := range [...]string{
 			openAISubagentHeader,
+			openAIMemgenRequestHeader,
+			openAIIncludeTimingMetricsHeader,
 			"x-codex-window-id",
 			"x-codex-installation-id",
 			"session-id",

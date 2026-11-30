@@ -67,53 +67,66 @@ const (
 	// 配额自动暂停时，超过该时长仍未刷新的 used% 快照视为陈旧，不再据此暂停账号。
 	// 被暂停的账号收不到流量，其快照永远不会从上游响应头刷新；该兜底让账号在快照
 	// 陈旧时放行一次请求，从而通过正常响应头自愈，而无需等待整个窗口（5h/7d）重置。
-	openAICodexAutoPauseStaleAfter = 2 * time.Hour
+	openAICodexAutoPauseStaleAfter       = 2 * time.Hour
+	openAICodexExcludeHeader             = "x-codex-exclude"
+	openAICodexExcludeStreamFieldsHeader = "x-codex-exclude-stream-fields"
+	openAIMemgenRequestHeader            = "x-openai-memgen-request"
+	openAIIncludeTimingMetricsHeader     = "x-responsesapi-include-timing-metrics"
+	openAIReasoningIncludedHeader        = "x-reasoning-included"
 )
 
 // OpenAI allowed headers whitelist (for non-passthrough).
 var openaiAllowedHeaders = map[string]bool{
-	openAISubagentHeader:       true,
-	"accept-language":          true,
-	"content-type":             true,
-	"conversation_id":          true,
-	"openai-beta":              true,
-	"user-agent":               true,
-	"originator":               true,
-	"session_id":               true,
-	"session-id":               true,
-	"thread-id":                true,
-	"x-client-request-id":      true,
-	"x-codex-parent-thread-id": true,
-	"x-codex-beta-features":    true,
-	"x-codex-installation-id":  true,
-	"x-codex-turn-state":       true,
-	"x-codex-turn-metadata":    true,
-	"x-codex-window-id":        true,
-	responsesLiteHeaderKey:     true,
+	openAISubagentHeader:                 true,
+	openAIMemgenRequestHeader:            true,
+	openAIIncludeTimingMetricsHeader:     true,
+	"accept-language":                    true,
+	"content-type":                       true,
+	"conversation_id":                    true,
+	"openai-beta":                        true,
+	"user-agent":                         true,
+	"originator":                         true,
+	"session_id":                         true,
+	"session-id":                         true,
+	"thread-id":                          true,
+	"x-client-request-id":                true,
+	"x-codex-parent-thread-id":           true,
+	"x-codex-beta-features":              true,
+	openAICodexExcludeHeader:             true,
+	openAICodexExcludeStreamFieldsHeader: true,
+	"x-codex-installation-id":            true,
+	"x-codex-turn-state":                 true,
+	"x-codex-turn-metadata":              true,
+	"x-codex-window-id":                  true,
+	responsesLiteHeaderKey:               true,
 }
 
 // OpenAI passthrough allowed headers whitelist.
 // 透传模式下仅放行这些低风险请求头，避免将非标准/环境噪声头传给上游触发风控。
 var openaiPassthroughAllowedHeaders = map[string]bool{
-	openAISubagentHeader:       true,
-	"accept":                   true,
-	"accept-language":          true,
-	"content-type":             true,
-	"conversation_id":          true,
-	"openai-beta":              true,
-	"user-agent":               true,
-	"originator":               true,
-	"session_id":               true,
-	"session-id":               true,
-	"thread-id":                true,
-	"x-client-request-id":      true,
-	"x-codex-parent-thread-id": true,
-	"x-codex-beta-features":    true,
-	"x-codex-installation-id":  true,
-	"x-codex-turn-state":       true,
-	"x-codex-turn-metadata":    true,
-	"x-codex-window-id":        true,
-	responsesLiteHeaderKey:     true,
+	openAISubagentHeader:                 true,
+	openAIMemgenRequestHeader:            true,
+	openAIIncludeTimingMetricsHeader:     true,
+	"accept":                             true,
+	"accept-language":                    true,
+	"content-type":                       true,
+	"conversation_id":                    true,
+	"openai-beta":                        true,
+	"user-agent":                         true,
+	"originator":                         true,
+	"session_id":                         true,
+	"session-id":                         true,
+	"thread-id":                          true,
+	"x-client-request-id":                true,
+	"x-codex-parent-thread-id":           true,
+	"x-codex-beta-features":              true,
+	openAICodexExcludeHeader:             true,
+	openAICodexExcludeStreamFieldsHeader: true,
+	"x-codex-installation-id":            true,
+	"x-codex-turn-state":                 true,
+	"x-codex-turn-metadata":              true,
+	"x-codex-window-id":                  true,
+	responsesLiteHeaderKey:               true,
 }
 
 // codex_cli_only 拒绝时记录的请求头白名单（仅用于诊断日志，不参与上游透传）

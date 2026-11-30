@@ -472,10 +472,25 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		pendingFlushEvents = 0
 		lastFlushAt = time.Now()
 	}
+	wroteReasoningIncludedHeader := false
+	writeHandshakeReasoningIncludedHeader := func() {
+		if wroteReasoningIncludedHeader || c == nil || lease == nil {
+			return
+		}
+		wroteReasoningIncludedHeader = true
+		if reasoningIncluded := strings.TrimSpace(lease.HandshakeHeader(openAIReasoningIncludedHeader)); reasoningIncluded != "" {
+			responseheaders.WriteFilteredHeaders(
+				c.Writer.Header(),
+				http.Header{"X-Reasoning-Included": {reasoningIncluded}},
+				s.responseHeaderFilter,
+			)
+		}
+	}
 	emitStreamMessage := func(message []byte, forceFlush bool) {
 		if clientDisconnected {
 			return
 		}
+		writeHandshakeReasoningIncludedHeader()
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
 		frame = append(frame, message...)
@@ -814,6 +829,7 @@ readLoop:
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
 		}
 
+		writeHandshakeReasoningIncludedHeader()
 		c.Data(http.StatusOK, "application/json", finalResponse)
 	} else {
 		flushStreamWriter(true)

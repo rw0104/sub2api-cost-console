@@ -447,7 +447,11 @@ func stripOpenAIAlphaSearchResponsesHeaders(headers http.Header) {
 		"Session_ID",
 		"Conversation_ID",
 		"X-Codex-Beta-Features",
+		"X-Codex-Exclude",
+		"X-Codex-Exclude-Stream-Fields",
 		"X-Codex-Turn-State",
+		"X-Openai-Memgen-Request",
+		"X-Responsesapi-Include-Timing-Metrics",
 		responsesLiteHeaderKey,
 	} {
 		headers.Del(key)
