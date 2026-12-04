@@ -52,8 +52,18 @@ def sha256(path):
 
 def plan(args):
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    version_source = VERSION_FILE
+    committed = VERSION_FILE.read_text().strip()
+    desktop_config = Path('frontend/src-tauri/tauri.conf.json')
+    core_version = Path('frontend/CORE_VERSION')
+    if desktop_config.is_file() or core_version.is_file():
+        core = core_version.read_text().strip()
+        if not VERSION_RE.fullmatch(core) or core != committed:
+            raise ValueError(f'{VERSION_FILE} is {committed!r}, expected managed core {core!r}')
+        version_source = desktop_config
+        committed = json.loads(desktop_config.read_text(encoding='utf-8'))['version']
     if args.dry_run:
-        version = VERSION_FILE.read_text().strip()
+        version = committed
         tag = 'v' + version
     else:
         tag = args.ref
@@ -63,8 +73,16 @@ def plan(args):
         tagged_sha = subprocess.check_output(['git', 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}'], text=True).strip()
         if sha != tagged_sha:
             raise ValueError('checkout does not match the selected release tag')
+        if committed != version:
+            message = (f'{version_source} at {tag} is {committed!r}, expected {version!r}; '
+                       'commit the VERSION bump first, then tag that commit')
+            if not args.allow_version_mismatch:
+                raise ValueError(message)
+            print(f'::warning::{message}')
     if not VERSION_RE.fullmatch(version):
         raise ValueError('invalid VERSION')
+    # Standalone server archives use the distribution version in their build workspace.
+    # The managed desktop core is built separately from the tagged source.
     VERSION_FILE.write_text(version + '\n')
     result = {'sha': sha, 'tag': tag, 'version': version,
               'owner_lower': os.environ.get('GITHUB_REPOSITORY_OWNER', '').lower(),
@@ -161,6 +179,7 @@ def main():
     p.add_argument('--ref', required=True)
     p.add_argument('--simple', action='store_true')
     p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--allow-version-mismatch', action='store_true')
     p.set_defaults(run=plan)
     p = commands.add_parser('config')
     p.add_argument('mode', choices=['build', 'publish'])

@@ -491,6 +491,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			return
 		}
 		writeHandshakeReasoningIncludedHeader()
+		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
+			message = stripped
+		}
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
 		frame = append(frame, message...)
@@ -830,7 +833,7 @@ readLoop:
 		}
 
 		writeHandshakeReasoningIncludedHeader()
-		c.Data(http.StatusOK, "application/json", finalResponse)
+		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
 	} else {
 		flushStreamWriter(true)
 	}

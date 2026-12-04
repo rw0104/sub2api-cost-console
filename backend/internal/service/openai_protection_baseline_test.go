@@ -534,7 +534,7 @@ func TestProtectionBaselineWSHTTPBridgeTurnForwardsBaselineToPlugin(t *testing.T
 	var clientMessages [][]byte
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "test-token", payload, len(payload),
-		baselineProbeMapped, "", "", "", "", 1,
+		baselineProbeMapped, "", "", "", "", 1, nil,
 		func(message []byte) error {
 			clientMessages = append(clientMessages, bytes.Clone(message))
 			return nil
