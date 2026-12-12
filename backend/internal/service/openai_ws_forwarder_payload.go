@@ -127,7 +127,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 			openAIMemgenRequestHeader,
 			openAIIncludeTimingMetricsHeader,
 			"x-codex-window-id",
-			"x-codex-installation-id",
+			openAICodexInstallationIDHeader,
 			"session-id",
 			"thread-id",
 			"x-codex-parent-thread-id",
@@ -208,6 +208,15 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 	// 握手头是连接级的：按连接作用域解析变量（不含 request_id），连接池再按
 	// 上报身份分桶（见 normalizeOpenAIWSHandshakeCompatibility）。
 	account.ApplyHeaderOverrides(withHeaderOverrideConnectionScope(ctx), headers)
+	if getHeaderRaw(headers, openAICodexInstallationIDHeader) != "" {
+		// An unresolved destination must not receive a stable installation ID.
+		targetURL, err := s.buildOpenAIResponsesWSURL(account)
+		if err != nil {
+			deleteHeaderAllForms(headers, openAICodexInstallationIDHeader)
+		} else {
+			filterCodexInstallationID(headers, targetURL)
+		}
+	}
 	setOpenAICodexRoutingHint(headers, account, routingModel, routingServiceTier)
 	logOpenAIRoutingDiagnostics(
 		ctx,

@@ -1024,11 +1024,18 @@ ${keyword('$env:')}${variable('GEMINI_MODEL')}${operator('=')}${string(`"${model
   return { path, content, highlighted }
 }
 
+function selectOpenAICodexModel(): string {
+  // Only recommend Astra after discovery confirms access for this key.
+  return codexCatalogModelSlugs.value.includes('gpt-6.3-astra')
+    ? 'gpt-6.3-astra'
+    : selectCodexCatalogModel('gpt-6.1-sol')
+}
+
 function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
-  const model = selectCodexCatalogModel('gpt-6.1-sol')
+  const model = selectOpenAICodexModel()
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content
@@ -1364,7 +1371,7 @@ supports_websockets = false${codexModelCatalogMode.value === 'remote' ? '\n\n[fe
 function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
-  const model = selectCodexCatalogModel('gpt-6.1-sol')
+  const model = selectOpenAICodexModel()
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content with WebSocket v2
@@ -1475,6 +1482,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       options: { store: false },
       variants: { none: {}, low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
     },
+    'gpt-6.3-astra': { name: 'GPT-6.3 Astra', ...solAstraOptions },
     'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
     'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },
     'gpt-6.1-sol': { name: 'GPT-6.1 Sol', ...solAstraOptions },

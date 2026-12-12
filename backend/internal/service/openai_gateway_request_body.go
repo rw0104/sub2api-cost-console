@@ -1548,7 +1548,7 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 
 func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, error) {
 	knownModel := openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) ||
-		openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != ""
+		openai.IsGPT61TerraModelSpelling(model) || openai.GPT62Or63ModelID(model) != ""
 	if !knownModel || gjson.GetBytes(body, "reasoning.effort").String() == "none" {
 		return body, false, nil
 	}
@@ -2174,22 +2174,28 @@ func (e *OpenAIFastBlockedError) Error() string { return e.Message }
 //     发生重叠，admin 可通过规则顺序明确意图。因此采用 first-match 而
 //     非 BetaPolicy 那样的"block 覆盖 filter 覆盖 pass"语义。
 func (s *OpenAIGatewayService) evaluateOpenAIFastPolicy(ctx context.Context, account *Account, model, serviceTier string) (action, errMsg string) {
-	if s == nil || s.settingService == nil {
-		return BetaPolicyActionPass, ""
-	}
 	tier := strings.ToLower(strings.TrimSpace(serviceTier))
 	if tier == "" {
 		return BetaPolicyActionPass, ""
 	}
-	settings := openAIFastPolicySettingsFromContext(ctx)
-	if settings == nil {
-		fetched, err := s.settingService.GetOpenAIFastPolicySettings(ctx)
-		if err != nil || fetched == nil {
-			return BetaPolicyActionPass, ""
+	if s != nil && s.settingService != nil {
+		settings := openAIFastPolicySettingsFromContext(ctx)
+		if settings == nil {
+			if fetched, err := s.settingService.GetOpenAIFastPolicySettings(ctx); err == nil {
+				settings = fetched
+			}
 		}
-		settings = fetched
+		action, errMsg = evaluateOpenAIFastPolicyWithSettings(settings, openAIFastPolicyUserID(ctx), account, model, tier)
+		if action != BetaPolicyActionPass {
+			return action, errMsg
+		}
 	}
-	return evaluateOpenAIFastPolicyWithSettings(settings, openAIFastPolicyUserID(ctx), account, model, tier)
+	// A group or policy can already have replaced or removed the tier. Never
+	// forward a remaining unsupported tier or apply its generic billing rate.
+	if (tier == OpenAIFastTierFlex || tier == OpenAIFastTierUltrafast) && openai.IsGPT63AstraModelSpelling(model) {
+		return BetaPolicyActionBlock, fmt.Sprintf("gpt-6.3-astra does not support service_tier=%s; use default or priority", tier)
+	}
+	return BetaPolicyActionPass, ""
 }
 
 // shouldForceOpenAIFastPriorityForMissingTier reports whether a request that
@@ -2933,7 +2939,7 @@ func validateGPT61CompatRequest(body []byte, model string) error {
 }
 
 func validateGPT61RawEffort(body []byte, model string) error {
-	if !openai.IsGPT61SolModelSpelling(model) && !openai.IsGPT61TerraModelSpelling(model) && openai.GPT62ModelID(model) == "" {
+	if !openai.IsGPT61SolModelSpelling(model) && !openai.IsGPT61TerraModelSpelling(model) && openai.GPT62Or63ModelID(model) == "" {
 		return nil
 	}
 	if latest, _ := latestResponsesInputEffort(body); latest != "" {

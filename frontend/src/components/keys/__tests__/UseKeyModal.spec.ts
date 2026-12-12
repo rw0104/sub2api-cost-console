@@ -760,13 +760,13 @@ describe('UseKeyModal', () => {
 
     const parsed = JSON.parse(wrapper.find('pre code').text())
     const models = parsed.provider.openai.models
-    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
+    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
       expect(models[model]).toBeDefined()
       expect(models[model].variants).toHaveProperty('max')
       expect(models[model].variants).toHaveProperty('xhigh')
     }
     expect(models['gpt-5.6'].name).toBe('GPT-5.6 (Sol)')
-    for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
       expect(models[model].variants).not.toHaveProperty('none')
       expect(models[model].variants).not.toHaveProperty('minimal')
       expect(models[model].limit).toEqual({ context: 1050000, output: 128000 })
@@ -957,7 +957,7 @@ describe('UseKeyModal', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://example.com/v1/models?client_version=0.172.0',
+      'https://example.com/v1/models?client_version=0.177.3',
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: 'Bearer sk-composite-test' })
       })
@@ -1156,6 +1156,29 @@ describe('UseKeyModal', () => {
       }
     }
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['codexCli', 'codexCliWs'])('prefers GPT-6.3 Astra only after discovery in %s', async (tab) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.3-astra' }] })
+    }))
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'test-key', baseUrl: 'https://example.test/v1', platform: 'openai' },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: true
+      } }
+    })
+    await wrapper.findAll('button').find(button => button.text().trim() === `keys.useKeyModal.cliTabs.${tab}`)!.trigger('click')
+    const config = () => wrapper.findAll('pre code').map(code => code.text()).join('\n')
+    expect(config()).toContain('model = "gpt-6.1-sol"')
+    await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+    await flushPromises()
+    expect(config()).toContain('model = "gpt-6.3-astra"')
+    expect(config()).toContain('review_model = "gpt-6.3-astra"')
+    await wrapper.setProps({ apiKey: 'other-key' })
+    expect(config()).not.toContain('gpt-6.3-astra')
   })
 
   it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(

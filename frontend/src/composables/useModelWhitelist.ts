@@ -6,6 +6,7 @@ import { getProviderProfile } from '@/constants/platformCatalog'
 
 // Current official picker order. Legacy aliases remain available below.
 export const OPENAI_OFFICIAL_MODEL_PRESETS = [
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
   { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
   { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },

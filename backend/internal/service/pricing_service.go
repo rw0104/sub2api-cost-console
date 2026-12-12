@@ -1699,14 +1699,14 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 		return openAIGPT61TerraFallbackPricing
 	}
-	if base := openai.GPT62ModelID(model); base != "" {
+	if base := openai.GPT62Or63ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {
 			return pricing
 		}
 		if base == "gpt-6.2-sol" {
 			return openAIGPT61SolFallbackPricing // Same published token rates.
 		}
-		return openAIGPT62AstraFallbackPricing
+		return openAIGPT62AstraFallbackPricing // Same published token rates for GPT-6.2 and GPT-6.3 Astra.
 	}
 	if openai.IsGPT61SolModelSpelling(model) {
 		if pricing, ok := s.pricingData["gpt-6.1-sol"]; ok {

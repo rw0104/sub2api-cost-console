@@ -563,11 +563,13 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		// The October 12, 2026 Codex/Work default increased to 500k after
 		// the bundled official snapshot. Explicit upstream metadata still wins.
 		descriptor.ContextWindow = 500_000
-		// The two 6.2 descriptors now occupy the first two slots.
-		descriptor.Priority = 3
+		// Match the bundled Codex 0.177.3 ordering without rewriting older snapshots.
+		descriptor.Priority = 5
 	}
 	var metadata json.RawMessage
-	switch openai.GPT62ModelID(modelID) {
+	switch openai.GPT62Or63ModelID(modelID) {
+	case "gpt-6.3-astra":
+		metadata = openai.CodexGPT63AstraMetadata
 	case "gpt-6.2-sol":
 		metadata = openai.CodexGPT62SolMetadata
 	case "gpt-6.2-astra":
@@ -579,6 +581,9 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = metadata
+		if openai.GPT62ModelID(modelID) != "" {
+			descriptor.Priority++ // GPT-6.3 Astra now precedes both GPT-6.2 entries.
+		}
 	}
 	if openai.IsGPT61TerraModelSpelling(modelID) {
 		// The Codex descriptor differs from the API model page: Codex offers
@@ -588,6 +593,7 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = openai.CodexGPT61TerraMetadata
+		descriptor.Priority = 4
 	}
 	return descriptor
 }
@@ -2214,6 +2220,7 @@ func CodexModelsManifestETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
+	"gpt-6.3-astra": {},
 	"gpt-6.2-sol":   {},
 	"gpt-6.2-astra": {},
 	"gpt-6.1-sol":   {},
@@ -2604,7 +2611,11 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			modelChanged = merged || modelChanged
 		}
 		if forceOfficialImage {
-			modalities, err := json.Marshal([]string{"text", "image"})
+			inputs := []string{"text", "image"}
+			if openai.IsGPT63AstraModelSpelling(capabilityModel) && accountCodexModelSupportsAudioInput(account, capabilityModel, nil) {
+				inputs = append(inputs, "audio")
+			}
+			modalities, err := json.Marshal(inputs)
 			if err != nil {
 				return nil, fmt.Errorf("encode input modalities for model %q: %w", slug, err)
 			}

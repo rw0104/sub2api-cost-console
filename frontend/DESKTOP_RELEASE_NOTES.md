@@ -1,42 +1,40 @@
-# Sub2API Cost Console v0.4.14
+# Sub2API Cost Console v0.4.15
 
 ## 主要更新
 
-- 在「账号管理 → 更多操作 → 导入」中选择 Antigravity-Manager，预览导出文件中的可导入、重复和无效条目。新账号先保持停用，完成身份、项目和配额验证后再手动启用。遇到重复账号时，默认保留原凭据，管理员可在核对身份后明确选择替换。
-- 账号列表展示套餐、采集时间、模型剩余额度、共享窗口和重置时间。不同类型的 Credits 分开显示，明确区分零余额和未知余额。
-- 在账号编辑页设置配额保护。默认关闭，建议先观察，再根据实际用量启用。初始设置为剩余 10% 时暂停受影响的模型，恢复到 20% 时重新参与调度，采样有效期为 10 分钟。
-- 继续使用现有 API Key 和分组调用 Messages、Gemini、Chat Completions 与 Responses。导入、验证和调度均由 Sub 原生处理，无需额外安装插件。
+- 新增 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。在「账号管理」中编辑 OpenAI 账号，获取该账号的模型目录。确认包含 `gpt-6.3-astra` 后再保存映射，并检查分组与渠道设置。
+- 在「使用密钥」中获取模型目录后，如果该密钥可用 GPT-6.3 Astra，新生成的 Codex HTTP 和 WebSocket 配置会优先选用它。OpenCode 配置也新增此模型。
+- 网关内置版本和控制台的模型目录请求同步至 [Codex 0.177.3](https://github.com/openai/codex/releases/tag/rust-v0.177.3)。管理员手动指定的版本仍然优先。
 
 ## 当前兼容内核
 
 | 组件 | 版本 |
 | --- | --- |
-| Windows x64 桌面安装包 | 0.4.14 |
+| Windows x64 桌面安装包 | 0.4.15 |
 | 兼容内核 | `v0.2.27` |
 | 上游源码 | `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5` |
-| 宿主扩展 | 1.3.33 |
+| 宿主扩展 | 1.3.34 |
 | 成本算法 | 1.7.0 |
 
 ## 技术变更
 
-- 构建工具链更新至 Go 1.27.5，网络依赖 x/net 更新至 v0.64.0，Vue I18n 和消息编译器统一更新至 11.4.29。
-- 新增核心能力 `antigravity.native_manager.v1`。受管账号自动刷新时沿用已核验的代理，账号停用、凭据轮换和代理变化会使旧请求失去重试资格。
-- 同一请求共享重试次数和截止时间。流式响应交付后发生中断时保留可信用量。缺少可信计数的文本请求进入待核算记录，避免重复扣款。
-- 账号级模型映射继续使用原有计价规则。没有单独配置渠道价的综合组公开别名按路由目标计费。
-- 导入格式参考 [Antigravity-Manager 的公开导出格式](https://github.com/lbjlaq/Antigravity-Manager/tree/14c8f2d5918e14dcbfce14e32ffa57a1398e55f6)。导出文件含授权信息，请妥善保管并只导入已获授权的账号。
+- HTTP、透传和 WebSocket 的 Responses 请求按上游地址和认证状态处理 `x-codex-installation-id`，仅在发往官方端点且已鉴权时保留该请求头。保留流字段排除和推理相关请求头的兼容处理。
+- 内置 [Codex 官方模型描述](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/models-manager/models.json)。GPT-6.3 Astra 的 Codex 窗口默认 272,000，最高 872,000。公开 API 窗口为 1,050,000，最大输出 128,000。实际可用能力取决于账号和上游协议。
+- API 固定推理强度支持 low、medium、high、xhigh 和 max。分组强制 Ultrafast 时会跳过该模型，同时启用 Fast 时采用 Fast。
+- 按[官方价格表](https://developers.openai.com/api/docs/models/gpt-6.3-astra)补充内置价卡。标准短上下文每百万输入、缓存读取、输出令牌分别为 8、0.40、40 美元。超过 272,000 输入令牌时，整次请求分别为 16、0.80、60 美元。Fast 按相应标准价的两倍计算。自定义渠道价格仍按现有配置生效。
 
 ## 升级行为
 
-Windows 10 / 11 x64 用户可在「版本与更新」中升级，或退出控制台后运行 [v0.4.14 安装器](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.14)。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。桌面首次启动新版本时会停用已安装插件并保留配置，确认兼容后可重新启用。
+Windows 10 / 11 x64 用户可在「版本与更新」中升级，或退出控制台后运行 [v0.4.15 安装器](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.15)。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。桌面首次启动新版本时会停用已安装插件并保留配置，确认兼容后可重新启用。
 
-升级前请备份数据库。首次启动会执行 253–257 号增量迁移，保留已有账号和历史账单。新配额策略默认关闭。重新验证已启用的受管账号会先暂停调度，成功后需手动启用。
+从 v0.4.14 升级无需新增数据库迁移。请在升级前备份数据库。升级保留已有账号、模型映射、密钥与客户端配置，不会替换本机 Codex 程序。
 
 ## 验证结果
 
-本地回归使用临时 PostgreSQL、Redis 和合成上游。四类入口的流式与非流式共 8 次调用对应 8 条用量记录，另行验证了模型映射、503 重试、断流结算、缺失用量及浏览器导入流程。实际授权、模型和配额以供应商返回为准。详见 [本版工作流记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.14)。
+回归测试覆盖模型发现、HTTP 与 WebSocket 请求头、推理强度、服务档位、长上下文计价和配置导出。测试采用受控数据，实际授权和配额以供应商返回为准。详见[本版构建与测试记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.15)。
 
 ## 回滚说明
 
-若只需取消配额保护，在账号编辑页关闭策略即可。若需退回 [v0.4.13](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.13)，先停止导入和验证操作，停用新增的受管账号，等待在途请求及刷新结束，核对待核算记录并备份数据库。退出控制台后安装旧版并核对兼容内核与插件状态。保留新增数据表和历史账单，重新升级后再验证受管账号。
+如需退回 [v0.4.14](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.14)，先将使用 6.3 Astra 的客户端和映射切回账号已有模型，等在途请求结束后备份数据库。退出控制台，安装旧版并核对兼容内核、插件状态和模型价卡。
 
-QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.14/docs/PLUGIN_DEVELOPMENT.md)
+QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.15/docs/PLUGIN_DEVELOPMENT.md)
