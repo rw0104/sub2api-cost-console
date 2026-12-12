@@ -166,7 +166,7 @@ func TestAntigravityManagerLifecycleCompositeRoutesRequireReachableAntigravityTa
 			*routes = nil
 			a.Groups[0].ModelAllowlist.Models = []string{"client-model"}
 		}},
-		{"ambiguous_account_ownership", false, func(a *Account, routes *[]CompositeModelRoute, owners *[]Account) {
+		{"multi_platform_account_pool", true, func(a *Account, routes *[]CompositeModelRoute, owners *[]Account) {
 			*routes = nil
 			a.Groups[0].ModelAllowlist.Models = []string{"client-model"}
 			*owners = append(*owners, Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, GroupIDs: []int64{7}, Credentials: map[string]any{"model_mapping": map[string]any{"client-model": "gpt-5"}}})
@@ -242,24 +242,57 @@ func TestAntigravityManagerLifecycleCompositeMixedDetector(t *testing.T) {
 	now := time.Now().UTC()
 	a := managerLifecycleUnitAccount(now)
 	a.Groups[0].Platform = PlatformComposite
-	a.Groups[0].ModelAllowlist.Models = []string{"gemini-lab-1"}
-	a.Credentials["model_mapping"] = map[string]any{"gemini-*": "upstream-model"}
+	// Only the built-in mapping falls through to the Gemini detector. A
+	// user-defined wildcard is an account claim in a composite group.
+	const model = "gemini-2.5-flash"
+	a.Groups[0].ModelAllowlist.Models = []string{model}
+	delete(a.Credentials, "model_mapping")
 	a.Extra = map[string]any{"mixed_scheduling": true}
 	prospective := *a
 	prospective.Status, prospective.Schedulable = StatusActive, true
 	routes := map[int64][]CompositeModelRoute{7: nil}
 	catalog := newManagerVerificationCompositeCatalog(context.Background(), routes, map[int64][]Account{7: {prospective}})
-	decision, err := catalog.resolver.Resolve(context.Background(), 7, "gemini-lab-1", CompositeRouteEndpointGemini)
+	decision, err := catalog.resolver.Resolve(context.Background(), 7, model, CompositeRouteEndpointGemini)
 	require.NoError(t, err)
 	require.Equal(t, CompositeRouteSourceDetector, decision.Source)
 	require.Equal(t, PlatformGemini, decision.TargetPlatform)
 	remaining := 0.75
-	quota := &AntigravityManagerVerificationQuota{Models: map[string]AntigravityManagerVerificationModelQuota{"upstream-model": {RemainingFraction: &remaining}}}
+	quota := &AntigravityManagerVerificationQuota{Models: map[string]AntigravityManagerVerificationModelQuota{model: {RemainingFraction: &remaining}}}
 	require.True(t, managerVerificationModelCapacity(a, quota, now, catalog))
 	a.Extra["mixed_scheduling"] = false
 	require.False(t, managerVerificationModelCapacity(a, quota, now, catalog))
 	a.Extra["mixed_scheduling"] = true
-	routes[7] = []CompositeModelRoute{{ID: 1, GroupID: 7, PublicModel: "gemini-lab-1", MatchType: CompositeRouteMatchExact,
+	routes[7] = []CompositeModelRoute{{ID: 1, GroupID: 7, PublicModel: model, MatchType: CompositeRouteMatchExact,
 		TargetPlatform: PlatformOpenAI, Endpoint: CompositeRouteEndpointAny, Enabled: true}}
 	require.False(t, managerVerificationModelCapacity(a, quota, now, catalog), "an explicit route overrides the detector")
+}
+
+func TestAntigravityManagerLifecycleCompositeWildcardClaims(t *testing.T) {
+	now := time.Now().UTC()
+	a := managerLifecycleUnitAccount(now)
+	a.Groups[0].Platform = PlatformComposite
+	a.Groups[0].ModelAllowlist.Models = []string{"gemini-lab-1"}
+	a.Credentials["model_mapping"] = map[string]any{"gemini-*": "upstream-model"}
+	prospective := *a
+	prospective.Status, prospective.Schedulable = StatusActive, true
+	routes := map[int64][]CompositeModelRoute{7: nil}
+	remaining := 0.75
+	quota := &AntigravityManagerVerificationQuota{Models: map[string]AntigravityManagerVerificationModelQuota{"upstream-model": {RemainingFraction: &remaining}}}
+	catalog := newManagerVerificationCompositeCatalog(context.Background(), routes, map[int64][]Account{7: {prospective}})
+	decision, err := catalog.resolver.Resolve(context.Background(), 7, "gemini-lab-1", CompositeRouteEndpointMessages)
+	require.NoError(t, err)
+	require.Equal(t, CompositeRouteSourceAccount, decision.Source)
+	require.Equal(t, PlatformAntigravity, decision.TargetPlatform)
+	require.Equal(t, CompositeClaimWildcard, decision.RequiredClaimStrength)
+	require.True(t, managerVerificationModelCapacity(a, quota, now, catalog))
+
+	other := Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		GroupIDs: []int64{7}, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-lab-1": "gpt-5"}}}
+	exact := *managerLifecycleUnitAccount(now)
+	exact.ID, exact.Status, exact.Schedulable = 3, StatusActive, true
+	exact.Credentials["model_mapping"] = map[string]any{"gemini-lab-1": "upstream-model"}
+	for _, owners := range [][]Account{{prospective, other}, {prospective, exact}, {prospective, other, exact}} {
+		catalog = newManagerVerificationCompositeCatalog(context.Background(), routes, map[int64][]Account{7: owners})
+		require.False(t, managerVerificationModelCapacity(a, quota, now, catalog), "an exact claim excludes this wildcard account")
+	}
 }

@@ -769,6 +769,8 @@ describe('UseKeyModal', () => {
     for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
       expect(models[model].variants).not.toHaveProperty('none')
       expect(models[model].variants).not.toHaveProperty('minimal')
+      expect(models[model].variants).not.toHaveProperty('ultra')
+      expect(models[model].variants).not.toHaveProperty('persistent')
       expect(models[model].limit).toEqual({ context: 1050000, output: 128000 })
     }
     expect(models['gpt-6.1-sol'].variants).not.toHaveProperty('none')
@@ -957,7 +959,7 @@ describe('UseKeyModal', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://example.com/v1/models?client_version=0.177.3',
+      'https://example.com/v1/models?format=codex',
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: 'Bearer sk-composite-test' })
       })
@@ -1159,10 +1161,12 @@ describe('UseKeyModal', () => {
   })
 
   it.each(['codexCli', 'codexCliWs'])('prefers GPT-6.3 Astra only after discovery in %s', async (tab) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    const models = [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.3-astra' }]
+    const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      text: async () => JSON.stringify({ models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.3-astra' }] })
-    }))
+      text: async () => JSON.stringify({ models })
+    })
+    vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(UseKeyModal, {
       props: { show: true, apiKey: 'test-key', baseUrl: 'https://example.test/v1', platform: 'openai' },
       global: { stubs: {
@@ -1179,6 +1183,21 @@ describe('UseKeyModal', () => {
     expect(config()).toContain('review_model = "gpt-6.3-astra"')
     await wrapper.setProps({ apiKey: 'other-key' })
     expect(config()).not.toContain('gpt-6.3-astra')
+
+    for (const [slugs, expected] of [
+      [['gpt-6.3-astra', 'gpt-6.1-sol'], 'gpt-6.1-sol'],
+      [['gpt-6.3-astra'], 'gpt-6.3-astra']
+    ] as const) {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify({ models: slugs.map(slug => ({ slug })), sub2api_local_fallback: true })
+      })
+      await wrapper.setProps({ apiKey: `local-key-${slugs.length}` })
+      await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+      await flushPromises()
+      expect(config()).toContain(`model = "${expected}"`)
+      expect(config()).toContain(`review_model = "${expected}"`)
+    }
   })
 
   it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(

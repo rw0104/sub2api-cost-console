@@ -323,6 +323,7 @@ const codexAuthMode = ref<CodexAuthMode>('api-key')
 type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
 const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
+const codexModelManifestLocalFallback = ref(false)
 const codexModelManifestModelCount = ref(0)
 const codexModelCatalogMode = ref<'remote' | 'file'>('remote')
 const codexModelManifestResponseBytes = ref(0)
@@ -661,6 +662,7 @@ function resetCodexModelManifest() {
   codexModelManifestRequestID += 1
   codexModelManifestState.value = 'idle'
   codexModelManifestContent.value = ''
+  codexModelManifestLocalFallback.value = false
   codexModelManifestModelCount.value = 0
   codexModelManifestResponseBytes.value = 0
 }
@@ -678,6 +680,7 @@ async function loadCodexModelManifest() {
     const result = await fetchCodexModelsManifest(props.baseUrl, props.apiKey, controller.signal)
     if (requestID !== codexModelManifestRequestID) return
     codexModelManifestContent.value = result.content
+    codexModelManifestLocalFallback.value = result.localFallback
     codexModelManifestModelCount.value = result.modelCount
     codexModelManifestResponseBytes.value = result.responseBytes
     if (codexModelCatalogOversized.value) codexModelCatalogMode.value = 'file'
@@ -822,6 +825,11 @@ const currentFiles = computed((): FileConfig[] => {
     case 'composite':
       if (activeClientTab.value === 'codex') {
         return generateRoutedCodexFiles(apiBase, apiKey, 'composite')
+      }
+      return generateAnthropicFiles(baseRoot, apiKey)
+    case 'ollama_cloud':
+      if (activeClientTab.value === 'codex') {
+        return generateRoutedCodexFiles(apiBase, apiKey, 'ollama_cloud')
       }
       return generateAnthropicFiles(baseRoot, apiKey)
     default:
@@ -1025,8 +1033,8 @@ ${keyword('$env:')}${variable('GEMINI_MODEL')}${operator('=')}${string(`"${model
 }
 
 function selectOpenAICodexModel(): string {
-  // Only recommend Astra after discovery confirms access for this key.
-  return codexCatalogModelSlugs.value.includes('gpt-6.3-astra')
+  // A locally generated fallback can include Astra without confirming access.
+  return !codexModelManifestLocalFallback.value && codexCatalogModelSlugs.value.includes('gpt-6.3-astra')
     ? 'gpt-6.3-astra'
     : selectCodexCatalogModel('gpt-6.1-sol')
 }
@@ -1316,6 +1324,7 @@ function generateRoutedCodexFiles(
     deepseek: 'deepseek-v4-pro',
     minimax: 'MiniMax-M3',
     opencode_go: 'glm-5.3',
+    ollama_cloud: 'gpt-oss:120b',
     composite: 'gpt-6.1-sol'
   }
   const preferredModel = preferredModels[platform] || ''
@@ -1334,6 +1343,7 @@ function generateRoutedCodexFiles(
     typesafe: 'TypeSafe / Jev',
     command_code: 'Command Code',
     cline: 'Cline',
+    ollama_cloud: 'Ollama Cloud',
     composite: 'Composite'
   }
   const label = labels[platform]

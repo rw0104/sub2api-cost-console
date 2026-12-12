@@ -12,7 +12,16 @@ describe('Codex models API', () => {
 
   it('builds the authenticated Codex manifest endpoint from the public API base', () => {
     expect(buildCodexModelsManifestUrl('https://example.com/api/v1/')).toBe(
-      'https://example.com/api/v1/models?client_version=0.177.3'
+      'https://example.com/api/v1/models?format=codex'
+    )
+  })
+
+  it('preserves explicit client negotiation without requiring it for downloads', () => {
+    expect(buildCodexModelsManifestUrl('https://example.com/v1', '0.200.1')).toBe(
+      'https://example.com/v1/models?client_version=0.200.1'
+    )
+    expect(buildCodexModelsManifestUrl('https://example.com/v1', '')).toBe(
+      'https://example.com/v1/models?format=codex'
     )
   })
 
@@ -59,7 +68,7 @@ describe('Codex models API', () => {
     const result = await fetchCodexModelsManifest('https://example.com/v1', 'sk-user-test')
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://example.com/v1/models?client_version=0.177.3',
+      'https://example.com/v1/models?format=codex',
       expect.objectContaining({
         headers: {
           Accept: 'application/json',
@@ -68,12 +77,21 @@ describe('Codex models API', () => {
       })
     )
     expect(result.modelCount).toBe(2)
+    expect(result.localFallback).toBe(false)
     expect(result.responseBytes).toBe(new TextEncoder().encode(JSON.stringify(manifest)).byteLength)
     expect(JSON.parse(result.content)).toEqual(manifest)
     expect(result.content).toContain('"effort": "xhigh"')
     expect(result.content).toContain('"input_modalities"')
     expect(result.content).toContain('"instructions_template"')
     expect(result.content).not.toContain('sk-user-test')
+  })
+
+  it('keeps a local fallback manifest downloadable and identifies its source', async () => {
+    const manifest = { models: [{ slug: 'gpt-6.3-astra' }], sub2api_local_fallback: true }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(manifest) }))
+    const result = await fetchCodexModelsManifest('https://example.com/v1', 'sk-test')
+    expect(result.localFallback).toBe(true)
+    expect(JSON.parse(result.content)).toEqual(manifest)
   })
 
   it('rejects a successful response that is not a Codex manifest', async () => {
@@ -85,6 +103,15 @@ describe('Codex models API', () => {
 
     await expect(fetchCodexModelsManifest('https://example.com/v1', 'sk-user-test'))
       .rejects.toThrow('valid manifest')
+  })
+
+  it('rejects an upstream error instead of downloading a synthetic catalog', async () => {
+    const text = vi.fn()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502, text }))
+
+    await expect(fetchCodexModelsManifest('https://example.com/api/v1', 'sk-test'))
+      .rejects.toThrow('status 502')
+    expect(text).not.toHaveBeenCalled()
   })
 
   it('measures UTF-8 response bytes before formatting the downloadable catalog', async () => {

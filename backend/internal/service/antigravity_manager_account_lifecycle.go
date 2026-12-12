@@ -807,7 +807,7 @@ func managerVerificationAssessModels(account *Account, quota *AntigravityManager
 			}
 			upstreamModels := []string{requested}
 			if catalog != nil {
-				upstreamModels = catalog.antigravityModels(group.ID, requested, account.IsMixedSchedulingEnabled())
+				upstreamModels = catalog.antigravityModels(group.ID, requested, &selectable)
 			}
 			for _, upstreamModel := range upstreamModels {
 				if !selectable.IsModelSupported(upstreamModel) {
@@ -940,17 +940,36 @@ func (s *managerVerificationOwnershipSnapshot) ListModelAvailabilityCandidates(_
 	return result, nil
 }
 
-func (c *managerVerificationCompositeCatalog) antigravityModels(groupID int64, requested string, mixed bool) []string {
-	if c == nil || c.resolver == nil {
+func (c *managerVerificationCompositeCatalog) antigravityModels(groupID int64, requested string, account *Account) []string {
+	if c == nil || c.resolver == nil || account == nil {
 		return nil
 	}
 	var models []string
 	for _, endpoint := range []string{CompositeRouteEndpointMessages, CompositeRouteEndpointResponses, CompositeRouteEndpointChatCompletions, CompositeRouteEndpointGemini} {
 		decision, err := c.resolver.Resolve(c.ctx, groupID, requested, endpoint)
-		if err != nil || !decision.Matched || decision.GroupID != groupID || strings.TrimSpace(decision.UpstreamModel) == "" {
+		if err != nil || !decision.Matched || decision.GroupID != groupID {
 			continue
 		}
-		if !managerVerificationCompositeCanSelectAntigravity(decision, mixed) {
+		// Account pools keep the public name until selection. Only a member
+		// meeting the winning claim tier can serve it, even when another
+		// Antigravity account has an exact mapping for the same name.
+		if decision.Source == CompositeRouteSourceAccountPool {
+			if !isCompositePoolDecision(decision) || !slices.Contains(decision.CandidatePlatforms, PlatformAntigravity) {
+				continue
+			}
+			if !CompositeAccountMeetsClaimTier(WithCompositeRouteDecision(c.ctx, decision), account, requested) {
+				continue
+			}
+			decision.TargetPlatform = PlatformAntigravity
+			if endpoint == CompositeRouteEndpointGemini && slices.Contains(decision.CandidatePlatforms, PlatformGemini) {
+				decision.TargetPlatform = PlatformGemini
+			}
+			decision.UpstreamModel = requested
+		} else if decision.Source == CompositeRouteSourceAccount && decision.TargetPlatform == PlatformAntigravity &&
+			!CompositeAccountMeetsClaimTier(WithCompositeRouteDecision(c.ctx, decision), account, requested) {
+			continue
+		}
+		if strings.TrimSpace(decision.UpstreamModel) == "" || !managerVerificationCompositeCanSelectAntigravity(decision, account.IsMixedSchedulingEnabled()) {
 			continue
 		}
 		if !slices.Contains(models, decision.UpstreamModel) {

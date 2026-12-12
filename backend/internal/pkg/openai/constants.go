@@ -107,7 +107,7 @@ var instructionsGPT6Sol string
 //go:embed instructions_gpt6_luna.txt
 var instructionsGPT6Luna string
 
-// CodexGPT63AstraMetadata is the gpt-6.3-astra entry from openai/codex
+// CodexGPT63AstraMetadata is the official descriptor synced from openai/codex
 // rust-v0.177.3, codex-rs/models-manager/models.json.
 //
 //go:embed codex_gpt63_astra.json
@@ -196,7 +196,7 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 }
 
 // CodexBaseInstructionsForModel returns the bundled official Codex base prompt
-// matching the model family:
+// matching the model family (synced from openai/codex rust-v0.177.3 / rust-v0.172.0):
 //   - gpt-6.3-astra -> GPT-6.3 instructions_template
 //   - gpt-6.2-sol / gpt-6.2-astra -> GPT-6.2 instructions_template
 //   - gpt-6.1-sol / gpt-6.1-terra -> GPT-6.1 instructions_template
@@ -210,7 +210,7 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 func CodexBaseInstructionsForModel(model string) string {
 	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
 	switch {
-	case IsGPT63AstraModelSpelling(canonical):
+	case GPT63ModelID(canonical) == "gpt-6.3-astra":
 		return codexInstructionsTemplate(CodexGPT63AstraMetadata)
 	case GPT62ModelID(canonical) == "gpt-6.2-sol":
 		return codexInstructionsTemplate(CodexGPT62SolMetadata)
@@ -273,21 +273,62 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 	return false
 }
 
+// GPT63ModelID returns the published model ID for dated snapshots and local
+// effort/compact spellings. Keep disabled effort suffixes identifiable for
+// request validation. Codex CLI UI aliases ("ultra", "persistent") are
+// intentionally excluded from raw API model/effort spellings because Codex
+// resolves them client-side.
+func GPT63ModelID(model string) string {
+	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
+	if canonical == "gpt-6.3-astra" {
+		return "gpt-6.3-astra"
+	}
+	suffix, ok := strings.CutPrefix(canonical, "gpt-6.3-astra-")
+	if ok {
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+			return "gpt-6.3-astra"
+		}
+		if isGPT6DateSuffix(suffix) {
+			return "gpt-6.3-astra"
+		}
+	}
+	return ""
+}
+
+func isGPT6DateSuffix(suffix string) bool {
+	if len(suffix) != 10 || suffix[4] != '-' || suffix[7] != '-' {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // GPT62ModelID returns the published model ID for local effort and compact
 // spellings. Keep disabled effort suffixes identifiable for request validation.
 func GPT62ModelID(model string) string {
 	return matchReasoningModelID(model, "gpt-6.2-sol", "gpt-6.2-astra")
 }
 
-// IsGPT63AstraModelSpelling only accepts the published Astra ID and local suffixes.
+// IsGPT63AstraModelSpelling includes dated snapshots and local effort aliases.
 func IsGPT63AstraModelSpelling(model string) bool {
-	return matchReasoningModelID(model, "gpt-6.3-astra") != ""
+	return GPT63ModelID(model) != ""
 }
 
 // GPT62Or63ModelID is shared by request conversion and effort validation.
 // Keep GPT-6.2-only service tiers and subscription entitlements separate.
 func GPT62Or63ModelID(model string) string {
-	return matchReasoningModelID(model, "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra")
+	if base := GPT63ModelID(model); base != "" {
+		return base
+	}
+	return GPT62ModelID(model)
 }
 
 func matchReasoningModelID(model string, bases ...string) string {
@@ -348,7 +389,7 @@ func IsGPT61TerraModelSpelling(model string) bool {
 // RequiresResponsesForToolCalls reports models whose tool calls are only
 // available through the Responses API.
 func RequiresResponsesForToolCalls(model string) bool {
-	return GPT62Or63ModelID(model) != "" || IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
+	return GPT63ModelID(model) != "" || GPT62ModelID(model) != "" || IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
 }
 
 // ValidateGPT61SolReasoningEffort rejects disabled reasoning instead of silently
@@ -373,8 +414,11 @@ func ValidateGPT61TerraReasoningEffort(model, effort string) error {
 }
 
 // ValidateGPT61ReasoningEffort applies the published effort scale of each
-// GPT-6.1, GPT-6.2 and GPT-6.3 model.
+// GPT-6.1, GPT-6.2, and GPT-6.3 model.
 func ValidateGPT61ReasoningEffort(model, effort string) error {
+	if err := ValidateGPT63ReasoningEffort(model, effort); err != nil {
+		return err
+	}
 	if err := ValidateGPT62ReasoningEffort(model, effort); err != nil {
 		return err
 	}
@@ -384,11 +428,22 @@ func ValidateGPT61ReasoningEffort(model, effort string) error {
 	return ValidateGPT61TerraReasoningEffort(model, effort)
 }
 
-// ValidateGPT62ReasoningEffort rejects disabled and minimal reasoning on GPT-6.2 and GPT-6.3.
+// ValidateGPT63ReasoningEffort rejects disabled and minimal reasoning on GPT-6.3.
+func ValidateGPT63ReasoningEffort(model, effort string) error {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		if base := GPT63ModelID(model); base != "" {
+			return fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", base, effort)
+		}
+	}
+	return nil
+}
+
+// ValidateGPT62ReasoningEffort rejects disabled and minimal reasoning on GPT-6.2.
 func ValidateGPT62ReasoningEffort(model, effort string) error {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "none", "minimal":
-		if base := GPT62Or63ModelID(model); base != "" {
+		if base := GPT62ModelID(model); base != "" {
 			return fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", base, effort)
 		}
 	}

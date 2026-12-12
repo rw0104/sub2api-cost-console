@@ -2,9 +2,8 @@ export interface CodexModelsManifestResult {
   content: string
   modelCount: number
   responseBytes: number
+  localFallback: boolean
 }
-
-const DEFAULT_CODEX_CLIENT_VERSION = '0.177.3'
 
 function normalizeCodexBaseUrl(baseUrl: string): string {
   const fallback = typeof window !== 'undefined' ? window.location.origin : ''
@@ -15,9 +14,13 @@ function normalizeCodexBaseUrl(baseUrl: string): string {
 
 export function buildCodexModelsManifestUrl(
   baseUrl: string,
-  clientVersion = DEFAULT_CODEX_CLIENT_VERSION
+  clientVersion?: string
 ): string {
-  const params = new URLSearchParams({ client_version: clientVersion })
+  // Downloads use the gateway's automatically maintained identity. Only real
+  // clients that need version-specific negotiation should supply a version.
+  const params = new URLSearchParams(clientVersion
+    ? { client_version: clientVersion }
+    : { format: 'codex' })
   return `${buildCodexModelCatalogUrl(baseUrl)}?${params.toString()}`
 }
 
@@ -25,7 +28,10 @@ export function buildCodexModelCatalogUrl(baseUrl: string): string {
   return `${normalizeCodexBaseUrl(baseUrl)}/models`
 }
 
-function isCodexModelsManifest(value: unknown): value is { models: unknown[] } {
+function isCodexModelsManifest(value: unknown): value is {
+  models: unknown[]
+  sub2api_local_fallback?: unknown
+} {
   return typeof value === 'object' && value !== null && Array.isArray((value as { models?: unknown }).models)
 }
 
@@ -57,6 +63,7 @@ export async function fetchCodexModelsManifest(
   return {
     content: JSON.stringify(payload, null, 2),
     modelCount: payload.models.length,
-    responseBytes: new TextEncoder().encode(text).byteLength
+    responseBytes: new TextEncoder().encode(text).byteLength,
+    localFallback: payload.sub2api_local_fallback === true
   }
 }
