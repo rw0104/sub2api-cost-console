@@ -30,8 +30,9 @@ func filterCodexInstallationID(headers http.Header, targetURL string) bool {
 	if endpoint.Scheme == "wss" {
 		endpoint.Scheme = "https"
 	}
-	if !(isStrictOfficialOpenAIURL(endpoint, "api.openai.com") && endpoint.Path == "/v1/responses") &&
-		!(isStrictOfficialOpenAIURL(endpoint, "chatgpt.com") && endpoint.Path == "/backend-api/codex/responses") {
+	apiResponses := endpoint.Path == "/v1/responses" && isStrictOfficialOpenAIURL(endpoint, "api.openai.com")
+	codexResponses := endpoint.Path == "/backend-api/codex/responses" && isStrictOfficialOpenAIURL(endpoint, "chatgpt.com")
+	if !apiResponses && !codexResponses {
 		return false
 	}
 	headers.Set(openAICodexInstallationIDHeader, id)
