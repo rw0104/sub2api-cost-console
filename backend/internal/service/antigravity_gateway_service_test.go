@@ -310,7 +310,7 @@ func TestAntigravityGatewayService_ForwardGemini_UsesConfiguredProjectFallback(t
 	}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 
@@ -363,7 +363,7 @@ func TestAntigravityGatewayService_ForwardGemini_ImageUsesDefaultMappingAndOAuth
 	}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{
@@ -414,7 +414,7 @@ func TestAntigravityGatewayService_ForwardGemini_StripsBuiltinsWhenClientFunctio
 	}}}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{
@@ -459,7 +459,7 @@ func TestAntigravityGatewayService_ForwardGemini_MissingProjectReturnsLocalError
 	upstream := &queuedHTTPUpstreamStub{}
 	internal500Cache := &recordingInternal500CounterCache{}
 	svc := &AntigravityGatewayService{
-		tokenProvider:    &AntigravityTokenProvider{},
+		tokenProvider:    &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:     upstream,
 		internal500Cache: internal500Cache,
 	}
@@ -516,7 +516,7 @@ func TestAntigravityGatewayService_Forward_PromptTooLong(t *testing.T) {
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   &httpUpstreamStub{resp: resp},
 	}
 
@@ -573,7 +573,7 @@ func TestAntigravityGatewayService_Forward_ModelRateLimitTriggersFailover(t *tes
 
 	// 不需要真正调用上游，因为预检查会直接返回切换信号
 	svc := &AntigravityGatewayService{
-		tokenProvider: &AntigravityTokenProvider{},
+		tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:  &httpUpstreamStub{resp: nil, err: nil},
 	}
 
@@ -630,7 +630,7 @@ func TestAntigravityGatewayService_ForwardGemini_ModelRateLimitTriggersFailover(
 
 	// 不需要真正调用上游，因为预检查会直接返回切换信号
 	svc := &AntigravityGatewayService{
-		tokenProvider: &AntigravityTokenProvider{},
+		tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:  &httpUpstreamStub{resp: nil, err: nil},
 	}
 
@@ -685,7 +685,7 @@ func TestAntigravityGatewayService_Forward_StickySessionForceCacheBilling(t *tes
 	c.Request = req
 
 	svc := &AntigravityGatewayService{
-		tokenProvider: &AntigravityTokenProvider{},
+		tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:  &httpUpstreamStub{resp: nil, err: nil},
 	}
 
@@ -741,7 +741,7 @@ func TestAntigravityGatewayService_ForwardGemini_StickySessionForceCacheBilling(
 	c.Request = req
 
 	svc := &AntigravityGatewayService{
-		tokenProvider: &AntigravityTokenProvider{},
+		tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:  &httpUpstreamStub{resp: nil, err: nil},
 	}
 
@@ -811,7 +811,7 @@ func TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRate
 	repo := &stubAntigravityAccountRepo{}
 	cache := &stubSmartRetryCache{}
 	svc := &AntigravityGatewayService{
-		tokenProvider: &AntigravityTokenProvider{},
+		tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:  upstream,
 		accountRepo:   repo,
 		cache:         cache,
@@ -888,7 +888,7 @@ func TestAntigravityGatewayService_Forward_BillsWithMappedModel(t *testing.T) {
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   &httpUpstreamStub{resp: resp},
 	}
 
@@ -942,7 +942,7 @@ func TestAntigravityGatewayService_ForwardGemini_BillsWithMappedModel(t *testing
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   &httpUpstreamStub{resp: resp},
 	}
 
@@ -1003,7 +1003,7 @@ func TestAntigravityGatewayService_ForwardGemini_FallbackReportsActualUpstreamMo
 	}}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(settings, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{
@@ -1080,7 +1080,7 @@ func TestAntigravityGatewayService_ForwardGemini_RetriesCorruptedThoughtSignatur
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 
@@ -1189,7 +1189,7 @@ func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailove
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 
@@ -2068,7 +2068,7 @@ func TestAntigravityGatewayService_ForwardGemini_NonStreamPreservesFunctionCallA
 	}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{
@@ -2165,7 +2165,7 @@ func TestAntigravityGatewayService_ForwardGemini_StreamAndFunctionResponseFollow
 
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{

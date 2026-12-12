@@ -299,10 +299,10 @@
         </span>
       </div>
 
-      <!-- Degraded error (non-403, non-401) -->
-      <div v-else-if="usageInfo?.error" class="space-y-1">
+      <!-- The quota worker can report a pending refresh or verification without an error body. -->
+      <div v-else-if="usageInfo?.error || usageInfo?.error_code" role="status" class="space-y-1">
         <span class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-          {{ usageErrorLabel }}
+          {{ antigravityErrorLabel }}
         </span>
       </div>
 
@@ -328,13 +328,10 @@
           :label="bar.label"
           :title="bar.title"
           :utilization="bar.utilization"
+          precise-percent
           :resets-at="bar.resetsAt"
           :color="bar.color"
         />
-
-        <div v-if="aiCreditsDisplay" class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-          💳 {{ t('admin.accounts.aiCreditsBalance') }}: {{ aiCreditsDisplay }}
-        </div>
       </div>
 
       <!-- Usage data from API -->
@@ -378,21 +375,74 @@
           :resets-at="antigravityClaudeUsageFromAPI.resetTime"
           color="amber"
         />
+      </div>
+      <UsageProgressBar
+        v-else-if="antigravityOtherBar"
+        :label="antigravityOtherBar.label"
+        :title="antigravityOtherBar.label"
+        :utilization="antigravityOtherBar.utilization"
+        :resets-at="antigravityOtherBar.reset"
+        label-width="auto"
+        color="indigo"
+        precise-percent
+      />
+      <div v-else class="text-xs text-gray-500 dark:text-dark-300">{{ t(agUsageKey + 'quotaUnknown') }}</div>
 
-        <div v-if="aiCreditsDisplay" class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-          💳 {{ t('admin.accounts.aiCreditsBalance') }}: {{ aiCreditsDisplay }}
+      <template v-if="!loading">
+        <div class="mt-1 break-words text-[10px] text-gray-600 dark:text-dark-300">
+          {{ t('admin.accounts.aiCreditsBalance') }}
+          <span v-if="!aiCreditsDisplay.length">{{ t(agUsageKey + 'unknown') }}</span>
+          <div v-for="(credit, i) in aiCreditsDisplay" :key="i" data-testid="antigravity-credit" class="tabular-nums">
+            {{ credit.type }} <strong class="font-medium">{{ credit.amount }}</strong>
+          </div>
         </div>
-      </div>
-      <div v-else-if="aiCreditsDisplay" class="text-[10px] text-gray-500 dark:text-gray-400">
-        💳 {{ t('admin.accounts.aiCreditsBalance') }}: {{ aiCreditsDisplay }}
-      </div>
-      <div v-else class="text-xs text-gray-400">-</div>
+        <details
+          data-testid="antigravity-quota-details"
+          class="mt-1 max-w-xs whitespace-normal text-[11px] text-gray-600 dark:text-dark-300"
+          @toggle="toggleAntigravityDetails"
+        >
+          <summary class="cursor-pointer text-blue-600 hover:underline dark:text-blue-400">
+            {{ t(agUsageKey + 'details') }}
+          </summary>
+          <div v-if="antigravityDetailsOpen" class="mt-1 space-y-1">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+              <dt>{{ t(agUsageKey + 'plan') }}</dt>
+              <dd>{{ antigravityTierLabel || t(agUsageKey + 'unknown') }}</dd>
+              <dt>{{ t(agUsageKey + 'source') }}</dt>
+              <dd>{{ t(agUsageKey + (antigravitySample?.source === 'active' ? 'active' : 'unknown')) }}</dd>
+              <dt>{{ t(agUsageKey + 'collected') }}</dt>
+              <dd>
+                <time v-if="antigravityObservedAt" :datetime="antigravityObservedAt">{{ formatDateTime(antigravityObservedAt) }}</time>
+                <span v-else>{{ t(agUsageKey + 'unknown') }}</span>
+              </dd>
+            </dl>
+            <div v-if="antigravityQuotaRows.length" class="max-h-48 overflow-auto">
+              <table class="w-full text-left">
+                <thead class="sticky top-0 bg-gray-50 dark:bg-dark-800">
+                  <tr>
+                    <th class="p-1">{{ t(agUsageKey + 'scope') }}</th>
+                    <th class="p-1">{{ t(agUsageKey + 'remaining') }}</th>
+                    <th class="p-1">{{ t(agUsageKey + 'reset') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in antigravityQuotaRows" :key="row.key" class="border-t border-gray-100 dark:border-dark-700">
+                    <td class="break-all p-1">{{ row.name }}</td>
+                    <td class="p-1 tabular-nums">{{ row.remaining }}</td>
+                    <td class="p-1">
+                      <time v-if="row.reset" :datetime="row.reset">{{ formatDateTime(row.reset) }}</time>
+                      <span v-else>{{ t(agUsageKey + 'unknown') }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else>{{ t(agUsageKey + 'quotaUnknown') }}</p>
+          </div>
+        </details>
+      </template>
 
-      <!--
-        Query the upstream now, bypassing the server's usage cache (force=true), like the Claude
-        and OpenAI cells: an account upgraded or reset upstream otherwise shows old figures for
-        the cache TTL. Shown in every state, including errors, where a retry matters most.
-      -->
+      <!-- A forced query still respects active refresh leases and the server cooldown. -->
       <div v-if="!loading" class="mt-1">
         <button
           type="button"
@@ -972,11 +1022,67 @@ interface AntigravityUsageResult {
   resetTime: string | null
 }
 
+const agUsageKey = 'admin.accounts.antigravityUsage.'
+const antigravityDetailsOpen = ref(false)
+function toggleAntigravityDetails(event: Event) {
+  antigravityDetailsOpen.value = (event.currentTarget as HTMLDetailsElement).open
+}
+
+// An unsuccessful refresh must never label stale cached values as a fresh sample.
+const antigravitySample = computed(() => {
+  const usage = usageInfo.value
+  if (error.value || usage?.error || usage?.error_code || usage?.is_forbidden || usage?.needs_reauth) return null
+  return usage
+})
+const antigravityErrorLabel = computed(() => {
+  const code = usageInfo.value?.error_code
+  if (code && ['quota_refresh_pending', 'proxy_unavailable', 'quota_fetch_failed', 'verification_required', 'credential_missing'].includes(code)) {
+    return t(agUsageKey + code)
+  }
+  return usageErrorLabel.value
+})
+function antigravityTimestamp(value?: string | null) {
+  return value && Number.isFinite(Date.parse(value)) ? value : null
+}
+const antigravityObservedAt = computed(() => antigravityTimestamp(antigravitySample.value?.updated_at))
+function validAntigravityUtilization(value?: number): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 100
+}
+function antigravityRemaining(used?: number) {
+  if (!validAntigravityUtilization(used)) return t(agUsageKey + 'unknown')
+  const remaining = 100 - used
+  if (remaining > 0 && remaining < 0.01) return '<0.01%'
+  if (remaining > 99.99 && remaining < 100) return '>99.99%'
+  return Number(remaining.toFixed(2)) + '%'
+}
+
+// Keep each reset paired with its own quota. Do not assume an allowlist of model IDs.
+const antigravityQuotaRows = computed(() => {
+  const usage = antigravitySample.value
+  const rows = (usage?.antigravity_quota_groups ?? []).flatMap((group, i) =>
+    (group.windows ?? []).map((window, j) => ({
+      key: `group-${i}-${j}`,
+      name: [group.name || group.key, window.window].filter(Boolean).join(' ') || t(agUsageKey + 'unknown'),
+      remaining: antigravityRemaining(window.utilization),
+      reset: antigravityTimestamp(window.resets_at)
+    }))
+  )
+  for (const [model, quota] of Object.entries(usage?.antigravity_quota ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    rows.push({
+      key: 'model-' + model,
+      name: model,
+      remaining: antigravityRemaining(quota?.utilization),
+      reset: antigravityTimestamp(quota?.reset_time)
+    })
+  }
+  return rows
+})
+
 // ===== Antigravity quota groups (usageInfo.antigravity_quota_groups) =====
 // The summary reports each group's real 5-hour and weekly window. When present it replaces the
 // per-model bars below, which show only whichever window is tighter for each model.
 const antigravityQuotaGroupBars = computed(() => {
-  const groups = usageInfo.value?.antigravity_quota_groups
+  const groups = antigravitySample.value?.antigravity_quota_groups
   if (!groups || groups.length === 0) return []
   const bars: Array<{
     key: string
@@ -988,9 +1094,11 @@ const antigravityQuotaGroupBars = computed(() => {
   }> = []
   for (const group of groups) {
     // 'gemini' = Gemini models, 'gemini-argon-wtu' = the separate Argon quota of Pro plans,
-    // '3p' (or anything else) = Antigravity's Claude and GPT models.
+    // Keep unrecognized windows in the detail table without inventing a family or duration.
+    if (group.key !== 'gemini' && group.key !== '3p' && !group.key?.startsWith('gemini-argon')) continue
     const family = group.key === 'gemini' ? 'Gemini' : group.key.startsWith('gemini-argon') ? 'Argon' : 'Other'
     for (const window of group.windows || []) {
+      if (!validAntigravityUtilization(window.utilization) || !['weekly', '5h'].includes(window.window)) continue
       const weekly = window.window === 'weekly'
       const labelKey = `admin.accounts.usageWindow.antigravity${family}${weekly ? 'Weekly' : '5h'}`
       const color: 'indigo' | 'emerald' | 'purple' | 'amber' =
@@ -999,8 +1107,8 @@ const antigravityQuotaGroupBars = computed(() => {
         key: `${group.key}-${window.window}`,
         label: t(labelKey),
         title: group.name,
-        utilization: Math.round(window.utilization ?? 0),
-        resetsAt: window.resets_at ?? null,
+        utilization: window.utilization,
+        resetsAt: antigravityTimestamp(window.resets_at),
         color
       })
     }
@@ -1010,45 +1118,26 @@ const antigravityQuotaGroupBars = computed(() => {
 
 // ===== Antigravity quota from API (usageInfo.antigravity_quota) =====
 
-// 检查是否有从 API 获取的配额数据
-const hasAntigravityQuotaFromAPI = computed(() => {
-  return usageInfo.value?.antigravity_quota && Object.keys(usageInfo.value.antigravity_quota).length > 0
-})
-
 // 从 API 配额数据中获取使用率（多模型取最高使用率）
 const getAntigravityUsageFromAPI = (
   modelNames: string[]
 ): AntigravityUsageResult | null => {
-  const quota = usageInfo.value?.antigravity_quota
+  const quota = antigravitySample.value?.antigravity_quota
   if (!quota) return null
 
-  let maxUtilization = 0
-  let earliestReset: string | null = null
+  let selected: AntigravityUsageResult | null = null
 
   for (const model of modelNames) {
     const modelQuota = quota[model]
-    if (!modelQuota) continue
-
-    if (modelQuota.utilization > maxUtilization) {
-      maxUtilization = modelQuota.utilization
-    }
-    if (modelQuota.reset_time) {
-      if (!earliestReset || modelQuota.reset_time < earliestReset) {
-        earliestReset = modelQuota.reset_time
-      }
+    if (!validAntigravityUtilization(modelQuota?.utilization)) continue
+    const resetTime = antigravityTimestamp(modelQuota.reset_time)
+    const earlierReset = resetTime && (!selected?.resetTime || Date.parse(resetTime) < Date.parse(selected.resetTime))
+    if (!selected || modelQuota.utilization > selected.utilization ||
+      (modelQuota.utilization === selected.utilization && earlierReset)) {
+      selected = { utilization: modelQuota.utilization, resetTime }
     }
   }
-
-  // 如果没有找到任何匹配的模型
-  if (maxUtilization === 0 && earliestReset === null) {
-    const hasAnyData = modelNames.some((m) => quota[m])
-    if (!hasAnyData) return null
-  }
-
-  return {
-    utilization: maxUtilization,
-    resetTime: earliestReset
-  }
+  return selected
 }
 
 // Gemini 3 Pro from API
@@ -1075,34 +1164,45 @@ const antigravityClaudeUsageFromAPI = computed(() =>
   ])
 )
 
-const aiCreditsDisplay = computed(() => {
-  const credits = usageInfo.value?.ai_credits
-  if (!credits || credits.length === 0) return null
-  const total = credits.reduce((sum, credit) => sum + (credit.amount ?? 0), 0)
-  if (total <= 0) return null
-  return total.toFixed(0)
+const hasAntigravityQuotaFromAPI = computed(() => Boolean(
+  antigravity3ProUsageFromAPI.value || antigravity3FlashUsageFromAPI.value ||
+  antigravity3ImageUsageFromAPI.value || antigravityClaudeUsageFromAPI.value
+))
+
+// No known compact label. Keep one real provider measurement visible even before expansion.
+const antigravityOtherBar = computed(() => {
+  const usage = antigravitySample.value
+  for (const group of usage?.antigravity_quota_groups ?? []) {
+    for (const window of group.windows ?? []) {
+      if (!validAntigravityUtilization(window.utilization)) continue
+      const label = [group.name || group.key, window.window].filter(Boolean).join(' ')
+      if (label) return { label, utilization: window.utilization, reset: antigravityTimestamp(window.resets_at) }
+    }
+  }
+  for (const [label, quota] of Object.entries(usage?.antigravity_quota ?? {})) {
+    if (validAntigravityUtilization(quota?.utilization)) {
+      return { label, utilization: quota.utilization, reset: antigravityTimestamp(quota.reset_time) }
+    }
+  }
+  return null
 })
 
-// Antigravity 账户类型（从 load_code_assist 响应中提取）
+const aiCreditsDisplay = computed(() => {
+  const unknown = t(agUsageKey + 'unknown')
+  return (antigravitySample.value?.ai_credits ?? []).map(credit => ({
+    type: credit.credit_type || unknown,
+    amount: Number.isFinite(credit.amount) ? String(credit.amount) : unknown
+  }))
+})
+
+// The authoritative tier is part of this observation, not the account's creation metadata.
 const antigravityTier = computed(() => {
-  const extra = props.account.extra as Record<string, unknown> | undefined
-  if (!extra) return null
-
-  const loadCodeAssist = extra.load_code_assist as Record<string, unknown> | undefined
-  if (!loadCodeAssist) return null
-
-  // 优先取 paidTier，否则取 currentTier
-  const paidTier = loadCodeAssist.paidTier as Record<string, unknown> | undefined
-  if (paidTier && typeof paidTier.id === 'string') {
-    return paidTier.id
+  switch (antigravitySample.value?.subscription_tier) {
+    case 'FREE': return 'free-tier'
+    case 'PRO': return 'g1-pro-tier'
+    case 'ULTRA': return 'g1-ultra-tier'
+    default: return null
   }
-
-  const currentTier = loadCodeAssist.currentTier as Record<string, unknown> | undefined
-  if (currentTier && typeof currentTier.id === 'string') {
-    return currentTier.id
-  }
-
-  return null
 })
 
 // Gemini 账户类型（从 credentials 中提取）

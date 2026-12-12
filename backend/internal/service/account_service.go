@@ -139,6 +139,9 @@ type AccountDuplicateRepository interface {
 // AccountBillingSettingsUpdate carries explicit edits to fields shared with the billing probe.
 // Omitted fields retain the values in the locked row.
 type AccountBillingSettingsUpdate struct {
+	// Bind a full Antigravity admin edit to the identity read before merging
+	// redacted input. A concurrent refresh must win over an older form.
+	AntigravityOriginal                             *Account `json:"-"`
 	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
 	RateMultiplier                                  *float64
 	SetName, SetNotes                               bool

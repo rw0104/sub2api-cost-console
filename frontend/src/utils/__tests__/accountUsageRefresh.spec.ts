@@ -37,6 +37,25 @@ describe('buildAccountUsageRefreshKey', () => {
   })
 })
 
+describe('Antigravity account quota cache version', () => {
+  it('tracks row replacement and provider observation without serializing credentials or ordinary usage', () => {
+    const account = {
+      id: 4, platform: 'antigravity', type: 'oauth', updated_at: '2026-12-11T02:10:00Z',
+      credentials: { access_token: 'SYNTHETIC_NEVER_SERIALIZE' },
+      extra: { antigravity_quota_snapshot: { observed_at: '2026-12-11T02:09:00Z' } }
+    } as Parameters<typeof buildAccountUsageRefreshKey>[0]
+    const key = buildAccountUsageRefreshKey(account)
+    expect(key).not.toBe('')
+    expect(key).not.toContain('SYNTHETIC_NEVER_SERIALIZE')
+    expect(buildAccountUsageRefreshKey({ ...account, last_used_at: '2026-12-11T02:12:00Z' })).toBe(key)
+    expect(buildAccountUsageRefreshKey({ ...account, updated_at: '2026-12-11T02:12:00Z' })).not.toBe(key)
+    expect(buildAccountUsageRefreshKey({ ...account, extra: {
+      antigravity_quota_snapshot: { observed_at: '2026-12-11T02:12:00Z' }
+    } })).not.toBe(key)
+    expect(buildAccountUsageRefreshKey({ ...account, type: 'upstream' })).toBe('')
+  })
+})
+
 describe('buildOpenAIUsageRefreshKey', () => {
   it('会在 codex 快照变化时生成不同 key', () => {
     const base = {

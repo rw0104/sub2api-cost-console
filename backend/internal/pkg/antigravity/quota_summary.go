@@ -22,6 +22,7 @@ type QuotaSummaryBucket struct {
 	Window            string  `json:"window"` // "5h" or "weekly"
 	ResetTime         string  `json:"resetTime,omitempty"`
 	RemainingFraction float64 `json:"remainingFraction"`
+	RemainingUnknown  bool    `json:"-"`
 }
 
 // QuotaSummaryGroup is a set of models that share their quota windows.

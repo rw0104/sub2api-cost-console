@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,6 +148,7 @@ func normalizeTier(raw string) string {
 func (f *AntigravityQuotaFetcher) buildUsageInfo(modelsResp *antigravity.FetchAvailableModelsResponse, tierRaw, tierNormalized string, loadResp *antigravity.LoadCodeAssistResponse) *UsageInfo {
 	now := time.Now()
 	info := &UsageInfo{
+		Source:                  "active",
 		UpdatedAt:               &now,
 		AntigravityQuota:        make(map[string]*AntigravityModelQuota),
 		AntigravityQuotaDetails: make(map[string]*AntigravityModelDetail),
@@ -155,7 +158,7 @@ func (f *AntigravityQuotaFetcher) buildUsageInfo(modelsResp *antigravity.FetchAv
 
 	// 遍历所有模型，填充 AntigravityQuota 和 AntigravityQuotaDetails
 	for modelName, modelInfo := range modelsResp.Models {
-		if modelInfo.QuotaInfo == nil {
+		if modelInfo.QuotaInfo == nil || modelInfo.QuotaInfo.RemainingUnknown {
 			continue
 		}
 
@@ -192,7 +195,7 @@ func (f *AntigravityQuotaFetcher) buildUsageInfo(modelsResp *antigravity.FetchAv
 	// 同时设置 FiveHour 用于兼容展示（取主要模型）
 	priorityModels := []string{"claude-sonnet-4-20250514", "claude-sonnet-4", "gemini-2.5-pro"}
 	for _, modelName := range priorityModels {
-		if modelInfo, ok := modelsResp.Models[modelName]; ok && modelInfo.QuotaInfo != nil {
+		if modelInfo, ok := modelsResp.Models[modelName]; ok && modelInfo.QuotaInfo != nil && !modelInfo.QuotaInfo.RemainingUnknown {
 			utilization := (1.0 - modelInfo.QuotaInfo.RemainingFraction) * 100
 			progress := &UsageProgress{
 				Utilization: utilization,
@@ -210,10 +213,18 @@ func (f *AntigravityQuotaFetcher) buildUsageInfo(modelsResp *antigravity.FetchAv
 
 	if loadResp != nil {
 		for _, credit := range loadResp.GetAvailableCredits() {
+			amount, err := strconv.ParseFloat(strings.TrimSpace(credit.CreditAmount), 64)
+			if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) {
+				continue
+			}
+			minimum, err := strconv.ParseFloat(strings.TrimSpace(credit.MinimumCreditAmountForUsage), 64)
+			if err != nil || math.IsNaN(minimum) || math.IsInf(minimum, 0) {
+				minimum = 0
+			}
 			info.AICredits = append(info.AICredits, AICredit{
 				CreditType:     credit.CreditType,
-				Amount:         credit.GetAmount(),
-				MinimumBalance: credit.GetMinimumAmount(),
+				Amount:         amount,
+				MinimumBalance: minimum,
 			})
 		}
 	}
@@ -235,6 +246,9 @@ func buildAntigravityQuotaGroups(summary *antigravity.QuotaSummaryResponse) []*A
 		}
 		out := &AntigravityQuotaGroup{Name: group.DisplayName, Description: group.Description}
 		for _, bucket := range group.Buckets {
+			if bucket.RemainingUnknown {
+				continue
+			}
 			if out.Key == "" {
 				if i := strings.LastIndex(bucket.BucketID, "-"); i > 0 {
 					out.Key = bucket.BucketID[:i]
@@ -251,6 +265,9 @@ func buildAntigravityQuotaGroups(summary *antigravity.QuotaSummaryResponse) []*A
 				}
 			}
 			out.Windows = append(out.Windows, window)
+		}
+		if len(out.Windows) == 0 {
+			continue
 		}
 		sort.SliceStable(out.Windows, func(i, j int) bool {
 			oi, iok := windowOrder[out.Windows[i].Window]

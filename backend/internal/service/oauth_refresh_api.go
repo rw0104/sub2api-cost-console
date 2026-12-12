@@ -115,6 +115,9 @@ type OAuthRefreshResult struct {
 	NewCredentials map[string]any // 刷新后的 credentials（nil 表示未刷新）
 	Account        *Account       // 成功时为最新 account；刷新错误时为实际尝试的凭据快照
 	LockHeld       bool           // 锁被其他 worker 持有（未执行刷新）
+	// TrustedAntigravity requires cache-only post-processing. The lifecycle
+	// repository owns state transitions; legacy privacy/recovery hooks may not.
+	TrustedAntigravity bool
 }
 
 func snapshotOAuthRefreshAccount(account *Account) *Account {
@@ -123,9 +126,22 @@ func snapshotOAuthRefreshAccount(account *Account) *Account {
 	}
 	snapshot := *account
 	snapshot.Credentials = shallowCopyMap(account.Credentials)
+	snapshot.Proxy = nil
 	if account.ProxyID != nil {
 		proxyID := *account.ProxyID
 		snapshot.ProxyID = &proxyID
+		if account.Proxy != nil {
+			proxy := *account.Proxy
+			if account.Proxy.ExpiresAt != nil {
+				expiresAt := *account.Proxy.ExpiresAt
+				proxy.ExpiresAt = &expiresAt
+			}
+			if account.Proxy.BackupProxyID != nil {
+				backupID := *account.Proxy.BackupProxyID
+				proxy.BackupProxyID = &backupID
+			}
+			snapshot.Proxy = &proxy
+		}
 	}
 	return &snapshot
 }
@@ -274,7 +290,42 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 
 	// 4. 执行平台特定刷新逻辑
 	attemptedAccount := snapshotOAuthRefreshAccount(freshAccount)
-	newCredentials, refreshErr := executor.Refresh(ctx, freshAccount)
+	trustedLease, leaseErr := beginAntigravityManagerRefresh(ctx, api.accountRepo, attemptedAccount)
+	if leaseErr != nil {
+		return &OAuthRefreshResult{Account: attemptedAccount}, leaseErr
+	}
+	if trustedLease != nil {
+		defer trustedLease.release(ctx)
+	}
+	newCredentials, refreshErr := executor.Refresh(trustedLease.executorContext(ctx), freshAccount)
+	if trustedLease != nil {
+		result := &OAuthRefreshResult{Account: attemptedAccount, TrustedAntigravity: true}
+		if refreshErr != nil {
+			return result, antigravityManagerRefreshContainment(refreshErr)
+		}
+		durable, applied, persistErr := trustedLease.persist(ctx, newCredentials)
+		if applied && api.tokenCache != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), antigravityManagerRefreshCleanupTimeout)
+			if err := api.tokenCache.DeleteAccessToken(cleanupCtx, cacheKey); err != nil {
+				slog.Warn("antigravity_manager_refresh_cache_delete_failed", "account_id", account.ID)
+			}
+			cancel()
+		}
+		if durable != nil {
+			result.Account = durable
+			result.Refreshed = applied
+			if applied {
+				result.NewCredentials = durable.Credentials
+			}
+		}
+		if persistErr != nil {
+			return result, persistErr
+		}
+		if err := ctx.Err(); err != nil {
+			return result, antigravityManagerRefreshContainment(err)
+		}
+		return result, nil
+	}
 	if refreshErr == nil && hasOpenAIRefreshCredentials(attemptedAccount, newCredentials) {
 		// The upstream rotation is irreversible. Cancellation of optional
 		// enrichment must not discard its result or cause an old-token retry.

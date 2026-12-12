@@ -143,6 +143,11 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 	if account == nil {
 		return service.ErrAccountNilInput
 	}
+	cleanExtra, err := cleanAntigravityQuotaExtra(account.Extra)
+	if err != nil {
+		return err
+	}
+	account.Extra = cleanExtra
 
 	builder := client.Account.Create().
 		SetName(account.Name).
@@ -499,6 +504,9 @@ func (r *accountRepository) updateAccount(
 		settings,
 	)
 	if err != nil {
+		if lifecycleErr, matched := translateAntigravityManagerLifecycleError(err); matched {
+			return lifecycleErr
+		}
 		return translatePersistenceError(err, service.ErrAccountNotFound, nil)
 	}
 	if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(account.GroupIDs)); err != nil {
@@ -511,6 +519,10 @@ func (r *accountRepository) updateAccount(
 	}
 
 	account.UpdatedAt = updated.UpdatedAt
+	// A managed-account guard can revoke scheduling after a credential/proxy
+	// edit. Return the persisted state, not the pre-save request snapshot.
+	account.Status = updated.Status
+	account.Schedulable = updated.Schedulable
 	// 普通账号编辑（如 model_mapping / credentials）也需要立即刷新单账号快照，
 	// 否则网关在 outbox worker 延迟或异常时仍可能读到旧配置。
 	if contextTx == nil {
@@ -528,6 +540,11 @@ func (r *accountRepository) updateLockedAccount(
 	extra, err := lockAndMergeAccountProbeExtra(ctx, client, account, settings)
 	if err != nil {
 		return nil, err
+	}
+	if original := settings.AntigravityOriginal; original != nil {
+		if err := checkAntigravityEditSnapshot(ctx, client, account.ID, original); err != nil {
+			return nil, err
+		}
 	}
 	account.Extra = extra
 
@@ -849,7 +866,12 @@ func lockAndMergeAccountProbeExtra(
 			extra[key] = value
 		}
 	}
-	return extra, nil
+	// PostgreSQL cannot start a second query on this transaction while the
+	// original result is still open. Closing rows retains the row lock.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return restoreAntigravityQuotaSnapshot(ctx, client, account, extra, identityUnchanged)
 }
 
 func decodeAccountExtraJSON(raw []byte) (any, bool, error) {
@@ -1933,6 +1955,9 @@ func (r *accountRepository) ClearError(ctx context.Context, id int64) error {
 		SetErrorMessage("").
 		Save(ctx)
 	if err != nil {
+		if lifecycleErr, matched := translateAntigravityManagerLifecycleError(err); matched {
+			return lifecycleErr
+		}
 		return err
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
@@ -2826,6 +2851,9 @@ func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedu
 		SetSchedulable(schedulable).
 		Save(ctx)
 	if err != nil {
+		if lifecycleErr, matched := translateAntigravityManagerLifecycleError(err); matched {
+			return lifecycleErr
+		}
 		return err
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
@@ -2883,6 +2911,10 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		return scoped.UpdateExtra(ctx, id, updates)
 	}
 	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
+	updates, err := cleanAntigravityQuotaExtra(updates)
+	if err != nil {
+		return err
+	}
 	if len(updates) == 0 {
 		return nil
 	}
@@ -3167,6 +3199,11 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		return 0, nil
 	}
 	updates.Extra = stripCodexFingerprintSeedFromExtraUpdate(updates.Extra)
+	cleanExtra, err := cleanAntigravityQuotaExtra(updates.Extra)
+	if err != nil {
+		return 0, err
+	}
+	updates.Extra = cleanExtra
 
 	setClauses := make([]string, 0, 8)
 	args := make([]any, 0, 8)
@@ -3408,6 +3445,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 
 	result, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
+		if lifecycleErr, matched := translateAntigravityManagerLifecycleError(err); matched {
+			return 0, lifecycleErr
+		}
 		return 0, err
 	}
 	rows, err := result.RowsAffected()

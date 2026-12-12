@@ -213,6 +213,7 @@ func ProvideAccountHandler(
 	grokQuotaService *service.GrokQuotaService,
 	accountCostLossService *service.AccountCostLossService,
 	accountEconomicsService *service.AccountEconomicsService,
+	antigravityLifecycle service.AntigravityManagerAccountLifecycle,
 ) *AccountHandler {
 	handler := NewAccountHandler(
 		adminService,
@@ -231,6 +232,7 @@ func ProvideAccountHandler(
 		tokenCacheInvalidator,
 	)
 	handler.grokImportProber = grokQuotaService
+	handler.antigravityLifecycle = antigravityLifecycle
 	handler.SetAccountCostLossService(accountCostLossService)
 	handler.SetAccountEconomicsService(accountEconomicsService)
 	handler.cfg = cfg

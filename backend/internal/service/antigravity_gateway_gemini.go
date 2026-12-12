@@ -99,6 +99,9 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	if geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
+	if EvaluateAntigravityResolvedQuotaProtection(account, mappedModel, time.Now()).Blocked {
+		return nil, &UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, ForceCacheBilling: isStickySession}
+	}
 	forwardedModel := mappedModel
 
 	// 获取 access_token
@@ -176,6 +179,9 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		sessionHash:     forwardOpts.sessionHash,
 	})
 	if err != nil {
+		if isAntigravityAttemptTerminal(err) {
+			return nil, s.endAntigravityAttempt(c, err, true)
+		}
 		// 检查是否是账号切换信号，转换为 UpstreamFailoverError 让 Handler 切换账号
 		if switchErr, ok := IsAntigravityAccountSwitchError(err); ok {
 			return nil, &UpstreamFailoverError{
@@ -206,20 +212,27 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		// 模型兜底：模型不存在且开启 fallback 时，自动用 fallback 模型重试一次
 		if s.settingService != nil && s.settingService.IsModelFallbackEnabled(ctx) &&
 			isModelNotFoundError(resp.StatusCode, respBody) {
-			fallbackModel := s.settingService.GetFallbackModel(ctx, PlatformAntigravity)
-			if fallbackModel != "" && fallbackModel != mappedModel {
+			fallbackModel := strings.TrimSpace(s.settingService.GetFallbackModel(ctx, PlatformAntigravity))
+			if ctx.Err() == nil && antigravityGeminiFallbackAllowed(c, account, body, mappedModel, fallbackModel) {
 				logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Model not found (%s), retrying with fallback model %s (account: %s)", mappedModel, fallbackModel, account.Name)
 
 				fallbackWrapped, err := s.wrapV1InternalRequest(projectID, fallbackModel, injectedBody)
 				if err == nil {
-					fallbackReq, err := antigravity.NewAPIRequest(ctx, upstreamAction, accessToken, fallbackWrapped)
+					fallbackReq, err := antigravity.NewAPIRequestWithURL(ctx, resolveAntigravityForwardBaseURL(account), upstreamAction, accessToken, fallbackWrapped)
 					if err == nil {
-						fallbackResp, err := s.httpUpstream.Do(fallbackReq, proxyURL, account.ID, account.Concurrency)
-						if err == nil && fallbackResp.StatusCode < 400 {
+						fallbackResp, err := antigravityBudgetFor(ctx, c).send(antigravityRetryLoopParams{
+							ctx: ctx, c: c, account: account, httpUpstream: s.httpUpstream, proxyURL: proxyURL,
+							accountRepo: s.accountRepo, body: fallbackWrapped, accessToken: accessToken,
+							dispatchReason: "configured_fallback", requestedModel: originalModel,
+						}, fallbackReq, false)
+						if isAntigravityAttemptTerminal(err) {
+							return nil, s.endAntigravityAttempt(c, err, true)
+						}
+						if err == nil && fallbackResp != nil && fallbackResp.Body != nil && fallbackResp.StatusCode >= 200 && fallbackResp.StatusCode < 300 {
 							_ = resp.Body.Close()
 							resp = fallbackResp
 							forwardedModel = fallbackModel
-						} else if fallbackResp != nil {
+						} else if fallbackResp != nil && fallbackResp.Body != nil {
 							_ = fallbackResp.Body.Close()
 						}
 					}
@@ -307,6 +320,9 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 						}
 					}
 				} else {
+					if isAntigravityAttemptTerminal(retryErr) {
+						return nil, s.endAntigravityAttempt(c, retryErr, true)
+					}
 					if switchErr, ok := IsAntigravityAccountSwitchError(retryErr); ok {
 						appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 							ProxyID:            opsUpstreamProxyID(account),
@@ -416,12 +432,12 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	}
 
 handleSuccess:
+	metering := beginAntigravityMetering(c)
 	requestID := resp.Header.Get("x-request-id")
 	if requestID != "" {
 		c.Header("x-request-id", requestID)
 	}
 
-	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
 
@@ -430,9 +446,12 @@ handleSuccess:
 		streamRes, err := s.handleGeminiStreamingResponse(c, resp, startTime)
 		if err != nil {
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_error error=%v", prefix, err)
-			return nil, err
+			partial := metering.partial(c, resp, originalModel, forwardedModel, startTime, err)
+			if partial != nil {
+				partial.ReasoningEffort = extractGeminiReasoningEffortFromBody(injectedBody)
+			}
+			return partial, err
 		}
-		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
 	} else {
@@ -442,25 +461,21 @@ handleSuccess:
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_collect_error error=%v", prefix, err)
 			return nil, err
 		}
-		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
-	}
-
-	if usage == nil {
-		usage = &ClaudeUsage{}
 	}
 
 	// 判断是否为图片生成模型
 	imageCount := 0
-	if isImageGenerationModel(mappedModel) {
+	if isImageGenerationModel(forwardedModel) {
 		// Gemini 图片生成 API 每次请求只生成一张图片（API 限制）
 		imageCount = 1
 	}
 
 	return &ForwardResult{
+		AntigravityUsageState:         metering.state(clientDisconnect),
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
-		Usage:                         *usage,
+		Usage:                         metering.trustedUsage(),
 		Model:                         originalModel,
 		UpstreamModel:                 forwardedModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
@@ -475,6 +490,24 @@ handleSuccess:
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 	}, nil
+}
+
+// The administrator specifies an upstream ID. Reuse the primary request's
+// image permission and check the target's own cooldown and quota family.
+// Fallback is a single optional attempt and cannot spend overage credits.
+func antigravityGeminiFallbackAllowed(c *gin.Context, account *Account, body []byte, primary, target string) bool {
+	if !strings.HasPrefix(target, "gemini-") || len(target) == len("gemini-") ||
+		normalizeAntigravityModelName(primary) == normalizeAntigravityModelName(target) ||
+		strings.ContainsAny(target, "* /\\\t\r\n") ||
+		GeminiImageGenerationDenied(apiKeyGroup(getAPIKeyFromContext(c)), body, target) {
+		return false
+	}
+	for _, key := range antigravityModelRateLimitKeys(account, target) {
+		if account.isRateLimitActiveForKey(key) {
+			return false
+		}
+	}
+	return !EvaluateAntigravityResolvedQuotaProtection(account, target, time.Now()).Blocked
 }
 
 // cleanGeminiRequest 清理 Gemini 请求体中的 Schema

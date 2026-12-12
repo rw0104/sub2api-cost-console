@@ -401,8 +401,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 				return s.handleAntigravityCompatReadError(c, session, event.err, maxLineSize, prefix)
 			}
 			resetAntigravityCompatTimer(timeoutTimer, timeout)
-			s.observeAntigravityGeminiSSELine(c, event.line)
-			session.consume(event.line)
+			session.consume(s.observeAntigravityGeminiSSELine(c, event.line))
 
 		case <-timeoutCh:
 			if writer.Disconnected() {

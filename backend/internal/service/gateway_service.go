@@ -695,6 +695,8 @@ type AudioUsage struct {
 
 type ForwardResult struct {
 	RequestID string
+	// Empty for callers that do not opt into native provider metering.
+	AntigravityUsageState AntigravityUsageState
 	// UpstreamHeaders 是直接上游的响应头，用于按账户配置解析上游请求标识。
 	UpstreamHeaders http.Header
 	Usage           ClaudeUsage

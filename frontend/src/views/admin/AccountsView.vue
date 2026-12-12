@@ -347,16 +347,17 @@
           </template>
           <template #cell-usage="{ row }">
             <AccountUsageCell
+              :key="isAntigravityOAuthRow(row) ? buildAccountUsageRefreshKey(row) : undefined"
               :account="row"
               :today-stats="todayStatsByAccountId[String(row.id)] ?? null"
               :today-stats-loading="todayStatsLoading"
               :manual-refresh-token="usageManualRefreshToken"
-              :batched-usage="usageBatchByAccountId[String(row.id)] ?? null"
+              :batched-usage="currentAccountUsage(row)"
               :batched-usage-error="usageBatchErrorByAccountId[String(row.id)] ?? null"
               :batched-usage-loading="usageBatchLoadingByAccountId[String(row.id)] === true"
               :request-batched-usage="isDesktopViewport ? queueBatchedUsage : null"
               @account-updated="handleAccountUpdated"
-              @usage-loaded="handleAccountUsageLoaded(row.id, $event)"
+              @usage-loaded="handleAccountUsageLoaded(row, $event)"
             />
           </template>
           <template #cell-proxy="{ row }">
@@ -1033,9 +1034,29 @@ const setUsageBatchState = (accountID: number, usage: AccountUsageInfo | null, e
   }
 }
 
-const handleAccountUsageLoaded = (accountID: number, usage: AccountUsageInfo) => {
-  if (usageBatchByAccountId.value[String(accountID)] === usage) return
-  setUsageBatchState(accountID, usage, null)
+const isAntigravityOAuthRow = (row: Account) => row.platform === 'antigravity' && row.type === 'oauth'
+
+// The component key also retires unfinished single-account reads when a
+// replacement changes the row version without changing the account ID.
+function currentAccountUsage(row: Account): AccountUsageInfo | null {
+  const usage = usageBatchByAccountId.value[String(row.id)] ?? null
+  if (usage && isAntigravityOAuthRow(row) && usageBatchCache.get(row.id)?.refreshKey !== buildAccountUsageRefreshKey(row)) {
+    return null
+  }
+  return usage
+}
+
+const handleAccountUsageLoaded = (row: Account, usage: AccountUsageInfo) => {
+  const key = String(row.id)
+  if (usageBatchByAccountId.value[key] === usage) return
+  if (isAntigravityOAuthRow(row)) {
+    // A successful explicit read takes precedence over a batch started earlier.
+    pendingUsageBatchIds.delete(row.id)
+    usageBatchRequestTokenByAccountId.value[key] = ++usageBatchRequestToken
+    setUsageBatchLoading(row.id, false)
+    usageBatchCache.set(row.id, { data: usage, ts: Date.now(), refreshKey: buildAccountUsageRefreshKey(row) })
+  }
+  setUsageBatchState(row.id, usage, null)
 }
 
 const flushQueuedUsageBatch = async () => {
@@ -1961,6 +1982,17 @@ function grok45ResponsesPlanIsHeavy(snapshot: Record<string, any> | undefined): 
 // from grok-4.5 Responses (or a carried 4.5 hint).
 function getAccountPlanType(row: any): string | undefined {
   if (!row) return undefined
+  if (isAntigravityOAuthRow(row)) {
+    const usage = currentAccountUsage(row)
+    if (!usage || usageBatchErrorByAccountId.value[String(row.id)] ||
+      usage.error || usage.error_code || usage.is_forbidden || usage.needs_reauth) return undefined
+    switch (usage.subscription_tier) {
+      case 'FREE': return 'Free'
+      case 'PRO': return 'Pro'
+      case 'ULTRA': return 'Ultra'
+      default: return undefined
+    }
+  }
   if (row.platform === 'grok') {
     const extra = (row.extra || {}) as Record<string, any>
     const billing = extra.grok_billing_snapshot as Record<string, any> | undefined
@@ -2003,7 +2035,7 @@ function getOpenAIAuthMode(row: any): string | undefined {
 
 // Antigravity 订阅等级辅助函数
 function getAntigravityTierFromRow(row: any): string | null {
-  if (row.platform !== 'antigravity') return null
+  if (row.platform !== 'antigravity' || isAntigravityOAuthRow(row)) return null
   const extra = row.extra as Record<string, unknown> | undefined
   if (!extra) return null
   const lca = extra.load_code_assist as Record<string, unknown> | undefined

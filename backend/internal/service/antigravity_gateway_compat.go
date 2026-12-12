@@ -272,6 +272,9 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 	if geminiImageGenerationDenied(c, nil, request.originalModel, mappedModel) {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
+	if EvaluateAntigravityResolvedQuotaProtection(account, mappedModel, time.Now()).Blocked {
+		return nil, &UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+	}
 
 	if s.tokenProvider == nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadGateway, "api_error", "Antigravity token provider not configured")
@@ -419,6 +422,14 @@ func antigravityCompatProxyURL(account *Account) string {
 }
 
 func (s *AntigravityGatewayService) handleAntigravityCompatTransportError(c *gin.Context, err error) error {
+	if isAntigravityAttemptTerminal(err) {
+		if IsResponseCommitted(c) || c.Writer.Written() {
+			return err
+		}
+		if errors.Is(err, errAntigravityAdmissionChanged) || errors.Is(err, errAntigravityAttemptLimit) {
+			return s.writeAntigravityCompatError(c, http.StatusServiceUnavailable, "upstream_error", "Upstream retry unavailable")
+		}
+	}
 	if switchErr, ok := IsAntigravityAccountSwitchError(err); ok {
 		return &UpstreamFailoverError{
 			StatusCode:        http.StatusServiceUnavailable,
@@ -447,18 +458,23 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatResponse(
 	if requestID != "" {
 		c.Header("x-request-id", requestID)
 	}
+	metering := beginAntigravityMetering(c)
 	streamResult, err := s.consumeAntigravityCompatSuccess(c, call, resp)
 	if err != nil {
+		if call.request.clientStream {
+			partial := metering.partial(c, resp, call.request.originalModel, call.billingModel, call.request.startTime, err)
+			if partial != nil {
+				partial.ReasoningEffort = call.request.reasoningEffort
+			}
+			return partial, err
+		}
 		return nil, err
 	}
-	if streamResult.usage == nil {
-		streamResult.usage = &ClaudeUsage{}
-	}
-
 	return &ForwardResult{
+		AntigravityUsageState:         metering.state(streamResult.clientDisconnect),
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
-		Usage:                         *streamResult.usage,
+		Usage:                         metering.trustedUsage(),
 		Model:                         call.request.originalModel,
 		UpstreamModel:                 call.billingModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),

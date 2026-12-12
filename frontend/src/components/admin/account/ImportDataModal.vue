@@ -3,10 +3,25 @@
     :show="show"
     :title="t('admin.accounts.dataImportTitle')"
     width="normal"
-    close-on-click-outside
-    @close="handleClose"
+    :close-on-click-outside="!managerBusy"
+    @close="managerBusy ? undefined : handleClose()"
   >
-    <form id="import-data-form" class="space-y-4" @submit.prevent="handleImport">
+    <div class="mb-4 flex flex-wrap gap-3" role="group" :aria-label="t('admin.accounts.managerImport.source')">
+      <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-dark-200">
+        <input v-model="importFormat" type="radio" value="sub2api" :disabled="importing || managerBusy" />
+        Sub2API
+      </label>
+      <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-dark-200">
+        <input v-model="importFormat" type="radio" value="antigravity-manager" :disabled="importing || managerBusy" />
+        Antigravity-Manager
+      </label>
+    </div>
+    <AntigravityManagerImportPanel
+      v-if="show && importFormat === 'antigravity-manager'"
+      @busy-change="managerBusy = $event"
+      @imported="hasCreatedData = true"
+    />
+    <form v-if="importFormat === 'sub2api'" id="import-data-form" class="space-y-4" @submit.prevent="handleImport">
       <div class="text-sm text-gray-600 dark:text-dark-300">
         {{ t('admin.accounts.dataImportHint') }}
       </div>
@@ -77,7 +92,7 @@
       </div>
     </form>
 
-    <template #footer>
+    <template v-if="importFormat === 'sub2api'" #footer>
       <div class="flex justify-end gap-3">
         <button class="btn btn-secondary" type="button" :disabled="importing" @click="handleClose">
           {{ t('common.cancel') }}
@@ -96,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { adminAPI } from '@/api/admin'
@@ -114,11 +129,14 @@ interface Emits {
 
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
+const AntigravityManagerImportPanel = defineAsyncComponent(() => import('./AntigravityManagerImportPanel.vue'))
 
 const { t } = useI18n()
 const appStore = useAppStore()
 
 const importing = ref(false)
+const importFormat = ref<'sub2api' | 'antigravity-manager'>('sub2api')
+const managerBusy = ref(false)
 const files = ref<File[]>([])
 const dragDepth = ref(0)
 const dragActive = computed(() => dragDepth.value > 0)

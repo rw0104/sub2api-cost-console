@@ -21,6 +21,7 @@ const (
 // AntigravityTokenRefresher 实现 TokenRefresher 接口
 type AntigravityTokenRefresher struct {
 	antigravityOAuthService *AntigravityOAuthService
+	managedClientFactory    AntigravityManagerVerificationClientFactory
 }
 
 func NewAntigravityTokenRefresher(antigravityOAuthService *AntigravityOAuthService) *AntigravityTokenRefresher {
@@ -86,6 +87,14 @@ func clearAntigravityForceTokenRefreshExtra() map[string]any {
 
 // Refresh 执行 token 刷新
 func (r *AntigravityTokenRefresher) Refresh(ctx context.Context, account *Account) (map[string]any, error) {
+	if lease, ok := ctx.Value(antigravityManagerRefreshLeaseKey{}).(*antigravityManagerRefreshLease); ok {
+		if lease == nil || lease.attempted == nil || account == nil || account.ID != lease.attempted.ID || !r.CanRefresh(account) {
+			return nil, antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		// Use the lease snapshot even if the caller's account changed while
+		// waiting for rate admission. Project discovery belongs to verification.
+		return lease.refreshCredentials(ctx, antigravityManagerPinnedRefreshClient(r.managedClientFactory, 0))
+	}
 	tokenInfo, err := r.antigravityOAuthService.RefreshAccountToken(ctx, account)
 	if err != nil {
 		return nil, err

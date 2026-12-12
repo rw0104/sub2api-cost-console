@@ -864,6 +864,7 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 		var err error
 		shortCircuit := false
 		credentialsPersisted := false
+		trustedAntigravity := false
 
 		// 优先使用统一 API（带分布式锁 + DB 重读保护）
 		if s.refreshAPI != nil && executor != nil {
@@ -877,6 +878,10 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 			result, refreshErr := s.refreshAPI.RefreshIfNeeded(attemptCtx, account, actualExecutor, refreshWindow)
 			if result != nil && result.Account != nil {
 				account = result.Account
+			}
+			if result != nil && result.TrustedAntigravity {
+				trustedAntigravity = true
+				credentialsPersisted = result.Refreshed && result.NewCredentials != nil
 			}
 			if refreshErr != nil {
 				err = refreshErr
@@ -895,18 +900,38 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 		} else {
 			// 降级：直接调用 refresher（兼容旧路径）
 			attemptedAccount := snapshotOAuthRefreshAccount(account)
+			trustedLease, leaseErr := beginAntigravityManagerRefresh(attemptCtx, s.accountRepo, attemptedAccount)
+			err = leaseErr
+			trustedAntigravity = trustedLease != nil
 			releaseRate := func() {}
-			if acquireRate != nil {
+			if err == nil && acquireRate != nil {
 				releaseRate, err = acquireRate(attemptCtx)
 			}
 			if err == nil {
-				newCredentials, err = refresher.Refresh(attemptCtx, account)
+				newCredentials, err = refresher.Refresh(trustedLease.executorContext(attemptCtx), account)
 			}
 			if releaseRate != nil {
 				releaseRate()
 			}
 			attemptTimedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
-			if err == nil && hasOpenAIRefreshCredentials(attemptedAccount, newCredentials) {
+			if trustedLease != nil {
+				if err == nil {
+					var durableAccount *Account
+					durableAccount, credentialsPersisted, err = trustedLease.persist(attemptCtx, newCredentials)
+					if durableAccount != nil {
+						account = durableAccount
+					} else {
+						// Never publish the attempted row after an ambiguous save.
+						credentialsPersisted = false
+					}
+					if err == nil && !credentialsPersisted {
+						err, shortCircuit = errRefreshSkipped, true
+					}
+				} else {
+					err = antigravityManagerRefreshContainment(err)
+				}
+				trustedLease.release(attemptCtx)
+			} else if err == nil && hasOpenAIRefreshCredentials(attemptedAccount, newCredentials) {
 				var durableAccount *Account
 				durableAccount, credentialsPersisted, err = persistOpenAIRefreshCredentials(attemptCtx, s.accountRepo, attemptedAccount, newCredentials)
 				if err == nil {
@@ -928,6 +953,9 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 		attemptTimedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 		cancelAttempt()
 		releaseAttempt()
+		if trustedAntigravity && credentialsPersisted && err != nil {
+			s.postRefreshStateSyncWithCleanup(ctx, account)
+		}
 		persistedAfterAttemptDeadline := attemptTimedOut && credentialsPersisted && err == nil
 		if attemptTimedOut && !shortCircuit && !persistedAfterAttemptDeadline && !isProviderScopedTerminalRefreshError(err) {
 			cause := err
@@ -956,6 +984,12 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 				// the internal attempt budget elapsed while bounded detached cleanup
 				// completed; do not convert that success into retry/cooldown/breaker
 				// evidence. Publish cache state with a fresh cleanup context and stop.
+				s.postRefreshStateSyncWithCleanup(ctx, account)
+				return nil
+			}
+			if trustedAntigravity {
+				// Do not run legacy privacy or state-recovery side effects against
+				// a row whose eligibility is owned by the trusted lifecycle.
 				s.postRefreshStateSyncWithCleanup(ctx, account)
 				return nil
 			}

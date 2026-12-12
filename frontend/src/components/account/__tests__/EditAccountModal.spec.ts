@@ -14,11 +14,22 @@ const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, auth
   authIsSimpleMode: { value: true }
 }))
 
+const quotaEditorMocks = vi.hoisted(() => ({
+  bulkUpdate: vi.fn(),
+  getUsage: vi.fn(),
+  getById: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+  success: vi.fn(),
+  error: vi.fn()
+}))
+
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    showError: vi.fn(),
-    showSuccess: vi.fn(),
-    showInfo: vi.fn()
+    showError: quotaEditorMocks.error,
+    showSuccess: quotaEditorMocks.success,
+    showInfo: quotaEditorMocks.info,
+    showWarning: quotaEditorMocks.warning
   })
 }))
 
@@ -34,6 +45,9 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       update: updateAccountMock,
+      bulkUpdate: quotaEditorMocks.bulkUpdate,
+      getUsage: quotaEditorMocks.getUsage,
+      getById: quotaEditorMocks.getById,
       previewUpstreamGroup,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
@@ -62,6 +76,14 @@ vi.mock('vue-i18n', async () => {
 })
 
 import EditAccountModal from '../EditAccountModal.vue'
+
+// Existing account fixtures are not managed imports unless a test explicitly
+// supplies lifecycle state. Keep their new optional read panel offline.
+vi.mock('@/api/admin/antigravityManagerVerification', () => ({
+  getAntigravityManagerVerification: vi.fn().mockRejectedValue({ status: 404 }),
+  verifyAntigravityManagerAccount: vi.fn(),
+  activateAntigravityManagerAccount: vi.fn()
+}))
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -2220,5 +2242,260 @@ describe('EditAccountModal temp-unschedulable rule scope', () => {
 
     expect(checkedScopes(wrapper)).toEqual(['temp-unsched-scope-model'])
     wrapper.unmount()
+  })
+})
+
+
+describe('Antigravity quota protection in the account editor', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    for (const mock of Object.values(quotaEditorMocks)) mock.mockReset()
+    quotaEditorMocks.bulkUpdate.mockResolvedValue({
+      success: 1, failed: 0, success_ids: [3], results: [{ account_id: 3, success: true }]
+    })
+  })
+
+  it('previews shared holds, rejects reversed thresholds, saves only policy and reloads the server snapshot', async () => {
+    const account = buildAntigravityAccount()
+    const policy = { mode: 'observe', reserve_percent: 10, resume_percent: 20, max_age_seconds: 600 }
+    account.extra = {
+      antigravity_quota_protection: policy,
+      antigravity_quota_snapshot: {
+        observed_at: new Date().toISOString(),
+        groups: { gemini: { weekly: { remaining_percent: 12, held: true } } },
+        models: { 'gemini-next': { remaining_percent: 82, held: false } }
+      }
+    }
+    account.credentials._token_version = 10
+    account.credentials.expires_at = '123456'
+    const saved = { ...policy, mode: 'enforce', reserve_percent: 15 }
+    const observed = {
+      ...account,
+      credentials: { ...account.credentials, _token_version: 11, expires_at: '789100' },
+      extra: { ...account.extra, antigravity_quota_protection: saved, allow_overages: true }
+    }
+    quotaEditorMocks.getUsage.mockResolvedValue({ updated_at: account.extra.antigravity_quota_snapshot.observed_at })
+    quotaEditorMocks.getById.mockResolvedValue(observed)
+    const wrapper = mountModal(account)
+    try {
+      expect(wrapper.text()).toContain('admin.accounts.antigravityProtection.wouldHold')
+      expect(wrapper.text()).toContain('gemini-next')
+      await wrapper.get('input[name="antigravity-quota-mode"][value="enforce"]').setValue()
+      await wrapper.get('input[name="reserve_percent"]').setValue('20')
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      expect(quotaEditorMocks.bulkUpdate).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('admin.accounts.antigravityProtection.invalid')
+      await wrapper.get('input[name="reserve_percent"]').setValue('15')
+      expect(wrapper.text()).toContain('admin.accounts.antigravityProtection.hold')
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      expect(quotaEditorMocks.bulkUpdate).toHaveBeenCalledTimes(1)
+      expect(quotaEditorMocks.bulkUpdate).toHaveBeenCalledWith([account.id], { extra: { antigravity_quota_protection: saved } })
+      expect(quotaEditorMocks.getUsage).toHaveBeenCalledWith(account.id, 'active', true)
+      expect(quotaEditorMocks.getById).toHaveBeenCalledWith(account.id)
+      expect(wrapper.emitted('updated')?.[0]?.[0]).toEqual(observed)
+      expect(quotaEditorMocks.success).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not present expired readings as active holds or refresh a disabled policy', async () => {
+    const account = buildAntigravityAccount()
+    account.extra = {
+      antigravity_quota_protection: { mode: 'enforce', reserve_percent: 10, resume_percent: 20, max_age_seconds: 300 },
+      antigravity_quota_snapshot: {
+        observed_at: new Date(Date.now() - 301000).toISOString(),
+        models: { 'old-model': { remaining_percent: 0, held: true } }
+      }
+    }
+    quotaEditorMocks.getById.mockResolvedValue({ ...account, extra: {} })
+    const wrapper = mountModal(account)
+    try {
+      expect(wrapper.text()).toContain('admin.accounts.antigravityProtection.unknownHint')
+      expect(wrapper.text()).not.toContain('old-model')
+      await wrapper.get('input[name="antigravity-quota-mode"][value="off"]').setValue()
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(quotaEditorMocks.bulkUpdate).toHaveBeenCalledWith([account.id], { extra: { antigravity_quota_protection: { mode: 'off' } } })
+      expect(quotaEditorMocks.getUsage).not.toHaveBeenCalled()
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      expect(wrapper.emitted('updated')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    [{ error_code: 'quota_refresh_pending' }, 'refreshPending'],
+    [{ error_code: 'quota_fetch_failed' }, 'refreshFailed'],
+    [{ is_forbidden: true }, 'refreshForbidden'],
+    [{ error: 'upstream private marker' }, 'refreshFailed'],
+    [{ updated_at: new Date().toISOString() }, 'refreshUnavailable']
+  ] as const)('reports a saved policy with a separate quota outcome %o', async (usage, feedback) => {
+    const account = buildAntigravityAccount()
+    const saved = { ...account, extra: { antigravity_quota_protection: { mode: 'observe' } } }
+    quotaEditorMocks.getById.mockResolvedValue(saved)
+    quotaEditorMocks.getUsage.mockResolvedValue(usage)
+    const wrapper = mountModal(account)
+    try {
+      await wrapper.get('input[name="antigravity-quota-mode"][value="observe"]').setValue()
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(quotaEditorMocks.success).not.toHaveBeenCalled()
+      const toast = feedback === 'refreshPending' ? quotaEditorMocks.info : quotaEditorMocks.warning
+      expect(toast).toHaveBeenCalledWith('admin.accounts.antigravityProtection.' + feedback)
+      expect(wrapper.emitted('updated')?.[0]?.[0]).toEqual(saved)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    { success: 0, failed: 1, results: [{ account_id: 3, success: false }] },
+    { success: 1, failed: 0, results: [{ account_id: 8, success: true }] }
+  ])('does not report policy success for an unconfirmed target %o', async reply => {
+    quotaEditorMocks.bulkUpdate.mockResolvedValue(reply)
+    const wrapper = mountModal(buildAntigravityAccount())
+    try {
+      await wrapper.get('input[name="antigravity-quota-mode"][value="observe"]').setValue()
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(quotaEditorMocks.error).toHaveBeenCalledWith('admin.accounts.failedToUpdate')
+      expect(quotaEditorMocks.getById).not.toHaveBeenCalled()
+      expect(quotaEditorMocks.getUsage).not.toHaveBeenCalled()
+      expect(wrapper.emitted('updated')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('persists a concurrent account-name edit and quota policy without replaying OAuth metadata', async () => {
+    const account = buildAntigravityAccount()
+    account.credentials._token_version = 10
+    account.credentials.expires_in = 3600
+    const saved = { ...account, name: 'renamed', extra: { antigravity_quota_protection: { mode: 'observe' } } }
+    updateAccountMock.mockResolvedValue(saved)
+    quotaEditorMocks.getById.mockResolvedValue(saved)
+    quotaEditorMocks.getUsage.mockResolvedValue({ error_code: 'quota_refresh_pending' })
+    const wrapper = mountModal(account)
+    try {
+      await wrapper.get('input[name="antigravity-quota-mode"][value="observe"]').setValue()
+      const nameInput = wrapper.findAll('input').find(input => input.element.value === account.name)
+      expect(nameInput).toBeDefined()
+      await nameInput!.setValue('renamed')
+      await wrapper.get('form#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(quotaEditorMocks.bulkUpdate).not.toHaveBeenCalled()
+      expect(updateAccountMock).toHaveBeenCalledTimes(1)
+      const payload = updateAccountMock.mock.calls[0][1]
+      expect(payload.name).toBe('renamed')
+      expect(payload).not.toHaveProperty('credentials')
+      expect(payload.extra.antigravity_quota_protection.mode).toBe('observe')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('EditAccountModal native Antigravity verification isolation', () => {
+  const version = '2026-12-04T10:20:30.123456Z'
+  const changedVersion = '2026-12-04T10:20:31.654321Z'
+  let accountReadDescriptor: PropertyDescriptor | undefined
+  let accountAPI: typeof import('@/api/admin').adminAPI.accounts
+
+  const managedAccount = () => ({ ...buildAntigravityAccount(), status: 'inactive', schedulable: false, updated_at: version })
+  const verification = (state = 'pending_verification', updated = version) => ({
+    account_id: 3, state, account_updated_at: updated, status: 'inactive', schedulable: false, can_activate: false
+  })
+
+  beforeEach(async () => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset().mockResolvedValue(managedAccount())
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const api = await import('@/api/admin/antigravityManagerVerification')
+    vi.mocked(api.getAntigravityManagerVerification).mockReset().mockResolvedValue(verification())
+    vi.mocked(api.verifyAntigravityManagerAccount).mockReset()
+    vi.mocked(api.activateAntigravityManagerAccount).mockReset()
+    accountAPI = (await import('@/api/admin')).adminAPI.accounts
+    accountReadDescriptor = Object.getOwnPropertyDescriptor(accountAPI, 'getById')
+    Object.defineProperty(accountAPI, 'getById', { configurable: true, value: vi.fn().mockResolvedValue({ ...managedAccount(), updated_at: changedVersion }) })
+  })
+
+  afterEach(() => {
+    if (accountReadDescriptor) Object.defineProperty(accountAPI, 'getById', accountReadDescriptor)
+    else Reflect.deleteProperty(accountAPI, 'getById')
+  })
+
+  it.each(['unknown', 'cancelled'] as const)('blocks the old editor from mutation start through a %s outcome', async outcome => {
+    const api = await import('@/api/admin/antigravityManagerVerification')
+    let rejectOperation!: (error: unknown) => void
+    vi.mocked(api.verifyAntigravityManagerAccount).mockImplementation((_id, _input, signal) => new Promise((_resolve, reject) => {
+      rejectOperation = reject
+      signal?.addEventListener('abort', () => reject({ code: 'ERR_CANCELED' }))
+    }))
+    const wrapper = mountModal(managedAccount())
+    try {
+      await flushPromises()
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('button').some(button => button.text() === 'admin.accounts.managerVerification.verify')).toBe(true)
+      })
+      const action = wrapper.findAll('button').find(button => button.text() === 'admin.accounts.managerVerification.verify')
+      expect(action).toBeDefined()
+      await action!.trigger('click')
+      expect(wrapper.get('[data-tour="account-form-submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#edit-account-form').trigger('submit')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      if (outcome === 'unknown') {
+        rejectOperation({ status: 0 })
+      } else {
+        vi.mocked(api.getAntigravityManagerVerification).mockResolvedValue(verification('cancelled', changedVersion))
+        await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.managerVerification.cancel')!.trigger('click')
+      }
+      await flushPromises()
+      expect(wrapper.get('[data-tour="account-form-submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.text()).toContain('admin.accounts.managerVerification.editorStale')
+      await wrapper.get('#edit-account-form').trigger('submit')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      expect(api.activateAntigravityManagerAccount).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('leaves an ordinary account editable when lifecycle lookup returns 404', async () => {
+    const api = await import('@/api/admin/antigravityManagerVerification')
+    vi.mocked(api.getAntigravityManagerVerification).mockRejectedValue({ status: 404 })
+    const wrapper = mountModal(managedAccount())
+    try {
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('admin.accounts.managerVerification.title')
+      expect(wrapper.get('[data-tour="account-form-submit"]').attributes('disabled')).toBeUndefined()
+      await wrapper.get('#edit-account-form').trigger('submit')
+      await flushPromises()
+      expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('invalidates the editor when GET reports a changed server version', async () => {
+    const api = await import('@/api/admin/antigravityManagerVerification')
+    vi.mocked(api.getAntigravityManagerVerification).mockResolvedValue(verification('verification_failed', changedVersion))
+    const wrapper = mountModal(managedAccount())
+    try {
+      await flushPromises()
+      expect(accountAPI.getById).toHaveBeenCalledWith(3)
+      expect(wrapper.emitted('updated')?.[0]?.[0]).toMatchObject({ id: 3, updated_at: changedVersion })
+      expect(wrapper.get('[data-tour="account-form-submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#edit-account-form').trigger('submit')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

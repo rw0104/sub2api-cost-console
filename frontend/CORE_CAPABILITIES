@@ -4,3 +4,4 @@ plugin_extensions.v2
 openai.oauth.protection_transport.v1
 openai.oauth.request_header_probe.v1
 plugin_publisher_trust.v1
+antigravity.native_manager.v1

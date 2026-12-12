@@ -119,8 +119,9 @@ type windowStatsCacheKey struct {
 
 // antigravityUsageCache 缓存 Antigravity 额度数据
 type antigravityUsageCache struct {
-	usageInfo *UsageInfo
-	timestamp time.Time
+	usageInfo  *UsageInfo
+	timestamp  time.Time
+	generation [32]byte
 }
 
 const (
@@ -212,7 +213,7 @@ type AntigravityModelDetail struct {
 // AICredit 表示 Antigravity 账号的 AI Credits 余额信息。
 type AICredit struct {
 	CreditType     string  `json:"credit_type,omitempty"`
-	Amount         float64 `json:"amount,omitempty"`
+	Amount         float64 `json:"amount"`
 	MinimumBalance float64 `json:"minimum_balance,omitempty"`
 }
 
@@ -430,11 +431,9 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 
 	// Antigravity 平台：使用 AntigravityQuotaFetcher 获取额度
 	if account.Platform == PlatformAntigravity {
-		usage, err := s.getAntigravityUsage(ctx, account, forceProbe)
-		if err == nil {
-			s.tryClearRecoverableAccountError(ctx, account)
-		}
-		return usage, err
+		// A quota read, including a cached success, cannot prove that a
+		// rejected refresh token or revoked authorization has recovered.
+		return s.getAntigravityUsage(ctx, account, forceProbe)
 	}
 
 	if account.Platform == PlatformGrok {
@@ -1162,7 +1161,7 @@ func (s *AccountUsageService) getGeminiUsage(ctx context.Context, account *Accou
 // cachedAntigravityUsage returns the account's cached usage while it is fresh, unless force is
 // set: a manual refresh (the usage cell's query button, force=true) must reach Google, or an
 // account upgraded or reset upstream keeps showing the old figures for the cache TTL.
-func (s *AccountUsageService) cachedAntigravityUsage(accountID int64, force bool) (*UsageInfo, bool) {
+func (s *AccountUsageService) cachedAntigravityUsage(accountID int64, force bool, generation ...[32]byte) (*UsageInfo, bool) {
 	if force {
 		return nil, false
 	}
@@ -1171,8 +1170,22 @@ func (s *AccountUsageService) cachedAntigravityUsage(accountID int64, force bool
 		return nil, false
 	}
 	cache, ok := cached.(*antigravityUsageCache)
-	if !ok || time.Since(cache.timestamp) >= antigravityCacheTTL(cache.usageInfo) {
+	if !ok || cache == nil || cache.usageInfo == nil || time.Since(cache.timestamp) >= antigravityCacheTTL(cache.usageInfo) {
 		return nil, false
+	}
+	if len(generation) > 0 {
+		if cache.generation != generation[0] {
+			return nil, false
+		}
+		// Remaining seconds are display data. Keep concurrent readers from
+		// modifying the shared projection or each other's response.
+		copy := *cache.usageInfo
+		if copy.FiveHour != nil {
+			window := *copy.FiveHour
+			copy.FiveHour = &window
+		}
+		recalcAntigravityRemainingSeconds(&copy)
+		return &copy, true
 	}
 	usage := cache.usageInfo
 	// 重新计算 RemainingSeconds，避免返回过时的剩余秒数
@@ -1182,21 +1195,27 @@ func (s *AccountUsageService) cachedAntigravityUsage(accountID int64, force bool
 
 // getAntigravityUsage 获取 Antigravity 账户额度；force 跳过缓存（仍经 singleflight 合并并发请求）。
 func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
+	probe, reason := s.antigravityUsageProbe(ctx, account)
+	if reason != "" {
+		return &UsageInfo{ErrorCode: reason}, nil
+	}
 	if s.antigravityQuotaFetcher == nil || !s.antigravityQuotaFetcher.CanFetch(account) {
-		now := time.Now()
-		return &UsageInfo{UpdatedAt: &now}, nil
+		return &UsageInfo{ErrorCode: "credential_missing"}, nil
+	}
+	if antigravityProtectionActive(account) {
+		return s.protectedAntigravityUsage(ctx, account, force)
 	}
 
 	// 1. 检查缓存
-	if usage, ok := s.cachedAntigravityUsage(account.ID, force); ok {
+	if usage, ok := s.cachedAntigravityUsage(account.ID, force, probe.generation); ok {
 		return usage, nil
 	}
 
 	// 2. singleflight 防止并发击穿
-	flightKey := fmt.Sprintf("ag-usage:%d", account.ID)
+	flightKey := fmt.Sprintf("ag-usage:%d:%x", account.ID, probe.generation)
 	result, flightErr, _ := s.cache.antigravityFlight.Do(flightKey, func() (any, error) {
 		// 再次检查缓存（等待期间可能已被填充）
-		if usage, ok := s.cachedAntigravityUsage(account.ID, force); ok {
+		if usage, ok := s.cachedAntigravityUsage(account.ID, force, probe.generation); ok {
 			return usage, nil
 		}
 
@@ -1204,22 +1223,33 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 		fetchCtx, fetchCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer fetchCancel()
 
-		proxyURL := s.antigravityQuotaFetcher.GetProxyURL(fetchCtx, account)
+		proxyURL := probe.proxy
+		if !probe.managed {
+			proxyURL = s.antigravityQuotaFetcher.GetProxyURL(fetchCtx, account)
+		}
 		fetchResult, err := s.antigravityQuotaFetcher.FetchQuota(fetchCtx, account, proxyURL)
 		if err != nil {
-			degraded := buildAntigravityDegradedUsage(err)
+			degraded := &UsageInfo{ErrorCode: "quota_fetch_failed", Error: "Antigravity quota fetch failed"}
+			if !probe.managed {
+				degraded = buildAntigravityDegradedUsage(err)
+			}
 			enrichUsageWithAccountError(degraded, account)
 			s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
-				usageInfo: degraded,
-				timestamp: time.Now(),
+				generation: probe.generation,
+				usageInfo:  degraded,
+				timestamp:  time.Now(),
 			})
 			return degraded, nil
 		}
 
+		if probe.managed {
+			fetchResult.UsageInfo.ForbiddenReason = ""
+		}
 		enrichUsageWithAccountError(fetchResult.UsageInfo, account)
 		s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
-			usageInfo: fetchResult.UsageInfo,
-			timestamp: time.Now(),
+			generation: probe.generation,
+			usageInfo:  fetchResult.UsageInfo,
+			timestamp:  time.Now(),
 		})
 		return fetchResult.UsageInfo, nil
 	})

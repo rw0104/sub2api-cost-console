@@ -49,6 +49,7 @@ func NewOAuthHandler(oauthService *service.OAuthService) *OAuthHandler {
 
 // AccountHandler handles admin account management
 type AccountHandler struct {
+	antigravityLifecycle    service.AntigravityManagerAccountLifecycle
 	claudeResetCredits      claudeResetReader
 	adminService            service.AdminService
 	oauthService            *service.OAuthService
@@ -1449,6 +1450,22 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 			}
 		}
 	} else if account.Platform == service.PlatformAntigravity {
+		trusted, ok := h.adminService.(service.AntigravityManagerCredentialRefresher)
+		if !ok {
+			return nil, "", service.ErrAntigravityManagerLifecycleUnavailable
+		}
+		handled, durable, refreshErr := trusted.RefreshAntigravityManagerAccountCredentials(ctx, account.ID)
+		if handled {
+			if durable != nil {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				h.invalidateScopedAccountToken(cleanupCtx, durable)
+				cancel()
+			}
+			return durable, "", refreshErr
+		}
+		if refreshErr != nil {
+			return nil, "", refreshErr
+		}
 		tokenInfo, err := h.antigravityOAuthService.RefreshAccountToken(ctx, account)
 		if err != nil {
 			return nil, "", err

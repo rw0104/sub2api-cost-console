@@ -41,6 +41,12 @@ func (a *Account) IsSchedulableForModelWithContext(ctx context.Context, requeste
 	if !a.IsSchedulable() {
 		return false
 	}
+	// A deliberate reserve is stricter than reactive 429 cooldown. Credits may
+	// bypass that cooldown, but must not override an administrator's reserve.
+	if a.Platform == PlatformAntigravity && a.Extra[AntigravityQuotaProtectionKey] != nil &&
+		EvaluateAntigravityQuotaProtection(ctx, a, requestedModel, time.Now()).Blocked {
+		return false
+	}
 	if a.isModelRateLimitedWithContext(ctx, requestedModel) {
 		// Antigravity + overages 启用 + 积分未耗尽 → 放行（有积分可用）
 		if a.Platform == PlatformAntigravity && a.IsOveragesEnabled() && !a.isCreditsExhausted() {

@@ -84,11 +84,36 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	if account.Type != AccountTypeOAuth {
 		return "", errors.New("not an antigravity oauth account")
 	}
+	// Forward callers retain their selected account to construct project, model,
+	// proxy and billing context after this method returns. Freeze that context
+	// before any repository callback; never rebind or mutate the caller's row.
+	selectedAccount := account
+	selectedRouting, routingSnapshotErr := captureAntigravityManagerRoutingSnapshot(selectedAccount)
+	managed, eligibilityErr := checkAntigravityManagerTokenEligibility(ctx, p.accountRepo, account.ID)
+	if eligibilityErr != nil {
+		return "", eligibilityErr
+	}
+	if managed {
+		if routingSnapshotErr != nil {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		// The legacy cache contains an unversioned token string. A managed row
+		// must use current durable credentials so stale cache entries cannot
+		// survive a rotation, reauthorization, or manual disable.
+		durable, err := p.accountRepo.GetByID(ctx, account.ID)
+		if err != nil || durable == nil || durable.ID != account.ID || durable.Platform != PlatformAntigravity || durable.Type != AccountTypeOAuth || !durable.IsActive() || !durable.Schedulable {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		if !selectedRouting.matches(durable) || !selectedRouting.matches(selectedAccount) {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		account = snapshotOAuthRefreshAccount(durable)
+	}
 
 	cacheKey := AntigravityTokenCacheKey(account)
 
 	// 1) Try cache first.
-	if p.tokenCache != nil {
+	if p.tokenCache != nil && !managed {
 		if token, err := p.tokenCache.GetAccessToken(ctx, cacheKey); err == nil && strings.TrimSpace(token) != "" {
 			return token, nil
 		}
@@ -97,18 +122,27 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	// 2) Refresh if needed (pre-expiry skew).
 	expiresAt := account.GetCredentialAsTime("expires_at")
 	needsRefresh := expiresAt == nil || time.Until(*expiresAt) <= antigravityTokenRefreshSkew
+	if managed && needsRefresh && (p.refreshAPI == nil || p.executor == nil) {
+		return "", antigravityManagerRefreshContainment(ErrAntigravityManagerLifecycleUnavailable)
+	}
 	if needsRefresh && p.refreshAPI != nil && p.executor != nil {
 		// 请求路径使用短超时，避免代理不通时阻塞过久（后台刷新服务会继续重试）
 		refreshCtx, cancel := context.WithTimeout(ctx, antigravityRequestRefreshTimeout)
 		defer cancel()
 		result, err := p.refreshAPI.RefreshIfNeeded(refreshCtx, account, p.executor, antigravityTokenRefreshSkew)
 		if err != nil {
+			if managed || isProviderScopedTerminalRefreshError(err) {
+				return "", err
+			}
 			// 标记账号临时不可调度，避免后续请求继续命中
 			p.markTempUnschedulable(account, err)
 			if p.refreshPolicy.OnRefreshError == ProviderRefreshErrorReturn {
 				return "", err
 			}
 		} else if result.LockHeld {
+			if managed {
+				return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshBusy)
+			}
 			if p.refreshPolicy.OnLockHeld == ProviderLockHeldWaitForCache && p.tokenCache != nil {
 				if token, cacheErr := p.tokenCache.GetAccessToken(ctx, cacheKey); cacheErr == nil && strings.TrimSpace(token) != "" {
 					return token, nil
@@ -116,7 +150,16 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 			}
 			// default policy: continue with existing token.
 		} else {
+			if result.Account == nil {
+				return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+			}
+			if managed && (!selectedRouting.matches(result.Account) || !selectedRouting.matches(selectedAccount)) {
+				return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+			}
 			account = result.Account
+			if managed && (!account.IsActive() || !account.Schedulable) {
+				return "", antigravityManagerRefreshContainment(ErrAntigravityManagerVerificationRequired)
+			}
 			expiresAt = account.GetCredentialAsTime("expires_at")
 		}
 	} else if needsRefresh && p.tokenCache != nil {
@@ -133,7 +176,10 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	}
 
 	// Backfill project_id online when missing, with cooldown to avoid hammering.
-	if strings.TrimSpace(account.GetCredential("project_id")) == "" && p.antigravityOAuthService != nil {
+	if managed && strings.TrimSpace(account.GetCredential("project_id")) == "" {
+		return "", antigravityManagerRefreshContainment(ErrAntigravityManagerVerificationRequired)
+	}
+	if !managed && strings.TrimSpace(account.GetCredential("project_id")) == "" && p.antigravityOAuthService != nil {
 		if p.shouldAttemptBackfill(account.ID) {
 			p.markBackfillAttempted(account.ID)
 			if projectID, err := p.antigravityOAuthService.FillProjectID(ctx, account, accessToken); err == nil && projectID != "" {
@@ -149,7 +195,7 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	}
 
 	// 3) Populate cache with TTL.
-	if p.tokenCache != nil {
+	if p.tokenCache != nil && !managed {
 		latestAccount, isStale := CheckTokenVersion(ctx, account, p.accountRepo)
 		if isStale && latestAccount != nil {
 			slog.Debug("antigravity_token_version_stale_use_latest", "account_id", account.ID)
@@ -171,6 +217,29 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 				}
 			}
 			_ = p.tokenCache.SetAccessToken(ctx, cacheKey, accessToken, ttl)
+		}
+	}
+	if managed {
+		latest, err := p.accountRepo.GetByID(ctx, account.ID)
+		if err != nil || !selectedRouting.matches(latest) || !selectedRouting.matches(selectedAccount) {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		// A second token-only rotation may have completed while this request was
+		// checking eligibility. Return its durable token with the same selected
+		// routing context; never return the obsolete intermediate token.
+		accessToken = latest.GetCredential("access_token")
+		if strings.TrimSpace(accessToken) == "" {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		stillManaged, err := checkAntigravityManagerTokenEligibility(ctx, p.accountRepo, account.ID)
+		if err != nil {
+			return "", err
+		}
+		if !stillManaged {
+			return "", antigravityManagerRefreshContainment(ErrAntigravityManagerRefreshChanged)
+		}
+		if err := ctx.Err(); err != nil {
+			return "", antigravityManagerRefreshContainment(err)
 		}
 	}
 

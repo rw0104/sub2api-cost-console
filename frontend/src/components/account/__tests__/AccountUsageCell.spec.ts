@@ -770,6 +770,129 @@ describe('AccountUsageCell', () => {
   })
 
 
+  describe('Antigravity quota details', () => {
+    const key = 'admin.accounts.antigravityUsage.'
+    const openDetails = async (usage: Partial<AccountUsageInfo>, id: number) => {
+      const wrapper = mount(AccountUsageCell, {
+        props: {
+          account: makeAccount({ id, extra: { load_code_assist: { currentTier: { id: 'free-tier' } } } }),
+          batchedUsage: {
+            updated_at: null, five_hour: null, seven_day: null, seven_day_sonnet: null, ...usage
+          },
+          requestBatchedUsage: vi.fn()
+        },
+        global: { stubs: { AccountQuotaInfo: true } }
+      })
+      await flushPromises()
+      const details = wrapper.get('details[data-testid="antigravity-quota-details"]')
+      const element = details.element as HTMLDetailsElement
+      element.open = true
+      await details.trigger('toggle')
+      return wrapper
+    }
+
+    it('prefers collected tier, keeps credit types separate, and shows model and group remaining amounts', async () => {
+      const when = '2026-12-10T14:00:00Z'
+      const reset = '2026-12-11T14:00:00Z'
+      const wrapper = await openDetails({
+        source: 'active', updated_at: when, subscription_tier: 'PRO',
+        antigravity_quota_groups: [
+          { key: 'gemini', name: 'Gemini', windows: [{ window: '5h', utilization: 37.5, resets_at: reset }] }
+        ],
+        antigravity_quota: { 'gemini-2.5-pro': { utilization: 91, reset_time: reset } },
+        ai_credits: [{ credit_type: 'A', amount: 0 }, { credit_type: 'B', amount: 2.75 }, { credit_type: 'C' }]
+      }, 61101)
+      expect(wrapper.text()).toContain('admin.accounts.tier.pro')
+      expect(wrapper.text()).not.toContain('admin.accounts.tier.free')
+      expect(wrapper.text()).toContain(key + 'active')
+      expect(wrapper.find(`time[datetime="${when}"]`).exists()).toBe(true)
+      expect(wrapper.findAll(`time[datetime="${reset}"]`)).toHaveLength(2)
+      const credits = wrapper.findAll('[data-testid="antigravity-credit"]').map(line => line.text())
+      expect(credits).toEqual(['A 0', 'B 2.75', 'C ' + key + 'unknown'])
+      const rows = wrapper.findAll('details tbody tr').map(row => row.text())
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toContain('62.5%')
+      expect(rows[1]).toContain('gemini-2.5-pro')
+      expect(rows[1]).toContain('9%')
+      wrapper.unmount()
+    })
+
+    it('does not manufacture a balance, tier, source or utilization when fields are absent', async () => {
+      const wrapper = await openDetails({
+        ai_credits: [],
+        antigravity_quota_groups: [
+          { key: 'gemini', name: 'Gemini', windows: [{ window: 'weekly', utilization: NaN, resets_at: null }] }
+        ],
+        antigravity_quota: { 'gemini-3-flash': { utilization: NaN, reset_time: '' } }
+      }, 61102)
+      expect(wrapper.text()).not.toContain('admin.accounts.tier.free')
+      expect(wrapper.text()).toContain('admin.accounts.aiCreditsBalance')
+      expect(wrapper.text()).not.toContain('0%')
+      expect(wrapper.text()).not.toContain('NaN')
+      expect(wrapper.text()).not.toContain(key + 'active')
+      expect(wrapper.get('details').text()).toContain(key + 'unknown')
+      expect(wrapper.find('details time').exists()).toBe(false)
+      expect(wrapper.findAll('details tbody tr')).toHaveLength(2)
+      wrapper.unmount()
+    })
+
+    it('shows an otherwise unlisted model, preserving explicit zero usage and exhaustion', async () => {
+      const wrapper = await openDetails({
+        antigravity_quota: {
+          'future-a': { utilization: 0, reset_time: '' },
+          'future-b': { utilization: 100, reset_time: '' }
+        }
+      }, 61103)
+      const rows = wrapper.findAll('details tbody tr').map(row => row.text())
+      expect(rows[0]).toContain('future-a')
+      expect(rows[0]).toContain('100%')
+      expect(wrapper.get('[title="future-a"]').text()).toContain('0%')
+      expect(rows[1]).toContain('future-b')
+      expect(rows[1]).toContain('0%')
+      wrapper.unmount()
+    })
+
+    it('keeps the most constrained model paired with its own reset time in the compact row', async () => {
+      getUsage.mockResolvedValueOnce({
+        antigravity_quota: {
+          'gemini-3-pro-low': { utilization: 10, reset_time: '2026-12-10T08:00:00Z' },
+          'gemini-3-pro-high': { utilization: 75, reset_time: '2026-12-11T22:00:00Z' }
+        }
+      })
+      const wrapper = mount(AccountUsageCell, {
+        props: { account: makeAccount({ id: 61105 }) },
+        global: {
+          stubs: {
+            UsageProgressBar: {
+              props: ['utilization', 'resetsAt'],
+              template: '<span data-test="quota-bar">{{ utilization }}|{{ resetsAt }}</span>'
+            },
+            AccountQuotaInfo: true
+          }
+        }
+      })
+      await flushPromises()
+      expect(wrapper.get('[data-test="quota-bar"]').text()).toBe('75|2026-12-11T22:00:00Z')
+      wrapper.unmount()
+    })
+
+    it.each(['quota_refresh_pending', 'proxy_unavailable', 'quota_fetch_failed', 'verification_required', 'credential_missing'])('explains %s without displaying rejected measurements', async (code) => {
+      const wrapper = await openDetails({
+        error_code: code, source: 'active', subscription_tier: 'ULTRA', updated_at: '2026-12-10T14:00:00Z',
+        ai_credits: [{ credit_type: 'OLD', amount: 82 }],
+        antigravity_quota: { 'unused-model': { utilization: 100, reset_time: '' } }
+      }, 61104)
+      expect(wrapper.text()).toContain(key + code)
+      expect(wrapper.text()).not.toContain(key + 'active')
+      expect(wrapper.text()).not.toContain('admin.accounts.tier.ultra')
+      expect(wrapper.text()).not.toContain('OLD')
+      expect(wrapper.text()).not.toContain('unused-model')
+      expect(wrapper.find('details time').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="antigravity-active-query"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
   describe('OpenAI quota freshness', () => {
     const observedAt = '2026-11-11T03:33:55Z'
     const snapshot = (): AccountUsageInfo => ({

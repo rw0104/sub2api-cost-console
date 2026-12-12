@@ -22,24 +22,26 @@ type antigravityStreamResult struct {
 	clientDisconnect bool // 客户端是否在流式传输过程中断开
 }
 
-func (s *AntigravityGatewayService) observeAntigravityGeminiSSELine(c *gin.Context, line string) {
+func (s *AntigravityGatewayService) observeAntigravityGeminiSSELine(c *gin.Context, line string) string {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	trimmed := strings.TrimSpace(line)
 	if !strings.HasPrefix(trimmed, "data:") {
-		return
+		return line
 	}
 	payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
 	if payload == "" || payload == "[DONE]" {
-		return
+		return line
 	}
 	// Observe the original payload: ObserveGemini supports both the v1internal
 	// wrapper and direct Gemini response shapes. The main stream handler will
 	// unwrap the same line for business processing, so unwrapping here would be
 	// duplicate work on every SSE event.
+	observeAntigravityMetering(c, payload)
 	observer.ObserveGemini([]byte(payload))
+	return normalizeAntigravityUsageLine(c, line, payload)
 }
 
 // antigravityClientWriter 封装流式响应的客户端写入，自动检测断开并标记。
@@ -257,8 +259,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 
 			lastDataAt = time.Now()
 
-			line := ev.line
-			s.observeAntigravityGeminiSSELine(c, line)
+			line := s.observeAntigravityGeminiSSELine(c, ev.line)
 			trimmed := strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(trimmed, "data:") {
 				needsEventSeparator = false
@@ -285,11 +286,6 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 						if cand, ok := candidates[0].(map[string]any); ok {
 							if fr, ok := cand["finishReason"].(string); ok && fr == "MALFORMED_FUNCTION_CALL" {
 								logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] MALFORMED_FUNCTION_CALL detected in forward stream")
-								if content, ok := cand["content"]; ok {
-									if b, err := json.Marshal(content); err == nil {
-										logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Malformed content: %s", string(b))
-									}
-								}
 							}
 						}
 					}
@@ -441,8 +437,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 				return nil, ev.err
 			}
 
-			line := ev.line
-			s.observeAntigravityGeminiSSELine(c, line)
+			line := s.observeAntigravityGeminiSSELine(c, ev.line)
 			trimmed := strings.TrimRight(line, "\r\n")
 
 			if !strings.HasPrefix(trimmed, "data:") {
@@ -483,11 +478,6 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 				if cand, ok := candidates[0].(map[string]any); ok {
 					if fr, ok := cand["finishReason"].(string); ok && fr == "MALFORMED_FUNCTION_CALL" {
 						logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] MALFORMED_FUNCTION_CALL detected in forward non-stream collect")
-						if content, ok := cand["content"]; ok {
-							if b, err := json.Marshal(content); err == nil {
-								logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Malformed content: %s", string(b))
-							}
-						}
 					}
 				}
 			}
@@ -527,6 +517,7 @@ returnResponse:
 		finalResponse = mergeCollectedPartsToResponse(finalResponse, collectedParts)
 	}
 
+	normalizeAntigravityCollectedUsage(c, finalResponse)
 	respBody, err := json.Marshal(finalResponse)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal response: %w", err)
@@ -878,6 +869,7 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 			if parseErr != nil {
 				continue
 			}
+			observeAntigravityMetering(c, string(inner))
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(inner)
 
 			var parsed map[string]any
@@ -938,6 +930,7 @@ returnResponse:
 	}
 
 	// 序列化为 JSON（Gemini 格式）
+	normalizeAntigravityCollectedUsage(c, finalResponse)
 	geminiBody, err := json.Marshal(finalResponse)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to marshal gemini response: %w", err)
@@ -946,7 +939,7 @@ returnResponse:
 	// 转换 Gemini 响应为 Claude 格式
 	claudeResp, agUsage, err := antigravity.TransformGeminiToClaude(geminiBody, originalModel)
 	if err != nil {
-		logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] transform_error error=%v body=%s", err, string(geminiBody))
+		logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] transform_error type=%T", err)
 		return nil, nil, fmt.Errorf("failed to parse upstream response: %w", err)
 	}
 
@@ -1153,10 +1146,10 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 			}
 
 			lastDataAt = time.Now()
-			s.observeAntigravityGeminiSSELine(c, ev.line)
+			line := s.observeAntigravityGeminiSSELine(c, ev.line)
 
 			// 处理 SSE 行，转换为 Claude 格式
-			claudeEvents := processor.ProcessLine(strings.TrimRight(ev.line, "\r\n"))
+			claudeEvents := processor.ProcessLine(strings.TrimRight(line, "\r\n"))
 			if len(claudeEvents) > 0 {
 				if firstTokenMs == nil {
 					ms := int(time.Since(startTime).Milliseconds())

@@ -77,7 +77,7 @@ func (c *antigravityCompatTokenCache) ReleaseRefreshLock(context.Context, string
 
 func newAntigravityCompatService(cfg config.GatewayConfig, upstream HTTPUpstream) *AntigravityGatewayService {
 	tokenProvider := NewAntigravityTokenProvider(
-		nil,
+		&antigravityManagerLegacyEligibilityFixture{},
 		&antigravityCompatTokenCache{token: "fresh-oauth-token"},
 		nil,
 	)

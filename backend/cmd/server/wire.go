@@ -32,6 +32,10 @@ type Application struct {
 }
 
 func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
+	return initializeApplicationWithAntigravityDependencies(buildInfo, service.AntigravityNativeDependencies{})
+}
+
+func initializeApplicationWithAntigravityDependencies(buildInfo handler.BuildInfo, deps service.AntigravityNativeDependencies) (*Application, error) {
 	wire.Build(
 		// Infrastructure layer ProviderSets
 		config.ProviderSet,
@@ -136,6 +140,10 @@ func provideCleanup(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	accountEconomics *service.AccountEconomicsService,
+	antigravityQuotaRefresh *service.AntigravityQuotaRefreshWorker,
+	contentModeration *service.ContentModerationService,
+	deferred *service.DeferredService,
+	timingWheel *service.TimingWheelService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -152,6 +160,10 @@ func provideCleanup(
 				if digestSessions != nil {
 					digestSessions.Close()
 				}
+				return nil
+			}},
+			{"AntigravityQuotaRefreshWorker", func() error {
+				antigravityQuotaRefresh.Stop()
 				return nil
 			}},
 			{"BalanceNotifyService", func() error {
@@ -429,6 +441,24 @@ func provideCleanup(
 		}
 
 		infraSteps := []cleanupStep{
+			// Drain account activity while the repository is still available.
+			// DeferredService cancels its timer before the wheel is stopped.
+			{"ContentModeration", func() error {
+				contentModeration.Stop()
+				return nil
+			}},
+			{"DeferredService", func() error {
+				if deferred != nil {
+					deferred.Stop()
+				}
+				return nil
+			}},
+			{"TimingWheel", func() error {
+				if timingWheel != nil {
+					timingWheel.Stop()
+				}
+				return nil
+			}},
 			{"Redis", func() error {
 				if rdb == nil {
 					return nil

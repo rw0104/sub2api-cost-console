@@ -1,36 +1,41 @@
-# Sub2API Cost Console v0.4.13
+# Sub2API Cost Console v0.4.14
 
 ## 主要更新
 
-- 兼容内核升级到 Sub2API v0.2.27。Codex 模型目录会复用与响应元数据一致的 ETag，减少重复下载。分组可选择向客户端显示上游隐藏的自动模式，默认关闭；开启后，相关请求按实际模型计费。
-- 修复 Codex 的浏览器标签页等没有 `call_id` 的上下文项被拒绝的问题。WebSocket 输入为字符串时也可正常转发。桌面生成的接入配置沿用用户自己的沙箱网络设置。
-- OpenAI Codex CLI 0.174.0 新增云端会话的启动与恢复、终端推理摘要选项，以及从兼容 HTTPS 网关发现模型的能力。[Codex CLI 0.174.0 发行说明](https://github.com/openai/codex/releases/tag/rust-v0.174.0)
+- 在「账号管理 → 更多操作 → 导入」中选择 Antigravity-Manager，预览导出文件中的可导入、重复和无效条目。新账号先保持停用，完成身份、项目和配额验证后再手动启用。遇到重复账号时，默认保留原凭据，管理员可在核对身份后明确选择替换。
+- 账号列表展示套餐、采集时间、模型剩余额度、共享窗口和重置时间。不同类型的 Credits 分开显示，明确区分零余额和未知余额。
+- 在账号编辑页设置配额保护。默认关闭，建议先观察，再根据实际用量启用。初始设置为剩余 10% 时暂停受影响的模型，恢复到 20% 时重新参与调度，采样有效期为 10 分钟。
+- 继续使用现有 API Key 和分组调用 Messages、Gemini、Chat Completions 与 Responses。导入、验证和调度均由 Sub 原生处理，无需额外安装插件。
 
 ## 当前兼容内核
 
 | 组件 | 版本 |
 | --- | --- |
-| Windows x64 桌面安装包 | 0.4.13 |
-| 兼容内核 | v0.2.27 |
+| Windows x64 桌面安装包 | 0.4.14 |
+| 兼容内核 | `v0.2.27` |
 | 上游源码 | `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5` |
-| 宿主扩展 | 1.3.32 |
+| 宿主扩展 | 1.3.33 |
 | 成本算法 | 1.7.0 |
 
 ## 技术变更
 
-- 上游给出可用的限流等待时间，或所有候选账号处于冷却且已知恢复时间时，网关可通过 `Retry-After` 提示客户端稍后重试，默认上限为 300 秒。OpenAI 上游连接在向客户端输出前被重置时，网关可在同一账号上重试一次可重放的请求。如果上游已接收首次请求，上游可能重复计费。[上游重试条件与回归用例](https://github.com/Wei-Shaw/sub2api/blob/4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5/backend/internal/service/openai_upstream_connection_reset_retry_test.go)
-- 内置 Gemini 4 Argon / Carbon 参考价调整为每百万 token 输入 4 美元、输出 20 美元、缓存读取 0.20 美元，均为上一版的两倍。[Sub2API v0.2.27 发行说明](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.27)
+- 新增核心能力 `antigravity.native_manager.v1`。受管账号自动刷新时沿用已核验的代理，账号停用、凭据轮换和代理变化会使旧请求失去重试资格。
+- 同一请求共享重试次数和截止时间。流式响应交付后发生中断时保留可信用量。缺少可信计数的文本请求进入待核算记录，避免重复扣款。
+- 账号级模型映射继续使用原有计价规则。没有单独配置渠道价的综合组公开别名按路由目标计费。
+- 导入格式参考 [Antigravity-Manager 的公开导出格式](https://github.com/lbjlaq/Antigravity-Manager/tree/14c8f2d5918e14dcbfce14e32ffa57a1398e55f6)。导出文件含授权信息，请妥善保管并只导入已获授权的账号。
 
 ## 升级行为
 
-Windows 10 / 11 x64 用户可在「版本与更新」中升级，也可退出控制台后运行 v0.4.13 安装器。桌面模式首次启动新版本时会停用已安装插件并保留其配置。管理员可在检查兼容性后重新启用。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。[v0.4.13 下载页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.13)
+Windows 10 / 11 x64 用户可在「版本与更新」中升级，或退出控制台后运行 [v0.4.14 安装器](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.14)。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。桌面首次启动新版本时会停用已安装插件并保留配置，确认兼容后可重新启用。
+
+升级前请备份数据库。首次启动会执行 253–257 号增量迁移，保留已有账号和历史账单。新配额策略默认关闭。重新验证已启用的受管账号会先暂停调度，成功后需手动启用。
 
 ## 验证结果
 
-发行流程按本版标签的源码提交检查后端单元测试与集成测试、插件契约、前端和 Windows 桌面。内核上传后，工作流重新下载归档，核对能力清单和 SHA-256。各项结果可在该标签的运行记录中查看。[v0.4.13 工作流记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.13)
+本地回归使用临时 PostgreSQL、Redis 和合成上游。四类入口的流式与非流式共 8 次调用对应 8 条用量记录，另行验证了模型映射、503 重试、断流结算、缺失用量及浏览器导入流程。实际授权、模型和配额以供应商返回为准。详见 [本版工作流记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.14)。
 
 ## 回滚说明
 
-若需回退桌面，退出控制台后安装 v0.4.12 的 Windows x64 安装包。若仅需回退内核，可在「版本与更新」中选择已保留的 v0.2.26 / 扩展 1.3.31 回滚槽位。回滚后核对插件启用状态。[v0.4.12 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.12)
+若只需取消配额保护，在账号编辑页关闭策略即可。若需退回 [v0.4.13](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.13)，先停止导入和验证操作，停用新增的受管账号，等待在途请求及刷新结束，核对待核算记录并备份数据库。退出控制台后安装旧版并核对兼容内核与插件状态。保留新增数据表和历史账单，重新升级后再验证受管账号。
 
-QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.13/docs/PLUGIN_DEVELOPMENT.md)
+QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.14/docs/PLUGIN_DEVELOPMENT.md)

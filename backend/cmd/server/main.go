@@ -185,6 +185,13 @@ func runMainServer() {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}
 	defer app.Cleanup()
+	// This queue belongs to the process and writes through the app's database.
+	// Drain it after HTTP shutdown and before application resources are closed.
+	defer func() {
+		if !handler.StopOpsErrorLogWorkers() {
+			log.Print("Ops error log workers did not drain before shutdown")
+		}
+	}()
 	if app.PluginManager != nil {
 		if err := app.PluginManager.Start(context.Background()); err != nil {
 			log.Printf("Plugin manager started in degraded state: %v", err)

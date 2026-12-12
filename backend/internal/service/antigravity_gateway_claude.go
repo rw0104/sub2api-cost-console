@@ -64,6 +64,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	if geminiImageGenerationDenied(c, nil, originalModel, mappedModel) {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
+	if EvaluateAntigravityResolvedQuotaProtection(account, mappedModel, time.Now()).Blocked {
+		return nil, &UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, ForceCacheBilling: isStickySession}
+	}
 	billingModel := mappedModel
 
 	// 获取 access_token
@@ -125,6 +128,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		sessionHash:     "",              // Forward 方法没有 sessionHash，由上层处理粘性会话清除
 	})
 	if err != nil {
+		if isAntigravityAttemptTerminal(err) {
+			return nil, s.endAntigravityAttempt(c, err, false)
+		}
 		// 检查是否是账号切换信号，转换为 UpstreamFailoverError 让 Handler 切换账号
 		if switchErr, ok := IsAntigravityAccountSwitchError(err); ok {
 			return nil, &UpstreamFailoverError{
@@ -211,6 +217,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 					sessionHash:     "", // Forward 方法没有 sessionHash，由上层处理粘性会话清除
 				})
 				if retryErr != nil {
+					if isAntigravityAttemptTerminal(retryErr) {
+						return nil, s.endAntigravityAttempt(c, retryErr, false)
+					}
 					// 重试命中账号级限流/配额耗尽时，循环返回切换信号：与 Gemini 路径一致转为 failover，
 					// 不能吞掉后把原始 400 返回给客户端。
 					if failoverErr := antigravityRetrySwitchToFailover(c, account, retryErr); failoverErr != nil {
@@ -360,6 +369,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 								}
 							}
 						} else {
+							if isAntigravityAttemptTerminal(retryErr) {
+								return nil, s.endAntigravityAttempt(c, retryErr, false)
+							}
 							if failoverErr := antigravityRetrySwitchToFailover(c, account, retryErr); failoverErr != nil {
 								return nil, failoverErr
 							}
@@ -453,7 +465,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		c.Header("x-request-id", requestID)
 	}
 
-	var usage *ClaudeUsage
+	metering := beginAntigravityMetering(c)
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if claudeReq.Stream {
@@ -461,9 +473,8 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		streamRes, err := s.handleClaudeStreamingResponse(c, resp, startTime, originalModel)
 		if err != nil {
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_error error=%v", prefix, err)
-			return nil, err
+			return metering.partial(c, resp, originalModel, billingModel, startTime, err), err
 		}
-		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
 	} else {
@@ -473,14 +484,14 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_collect_error error=%v", prefix, err)
 			return nil, err
 		}
-		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 	}
 
 	return &ForwardResult{
+		AntigravityUsageState:         metering.state(clientDisconnect),
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
-		Usage:                         *usage,
+		Usage:                         metering.trustedUsage(),
 		Model:                         originalModel,
 		UpstreamModel:                 billingModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),

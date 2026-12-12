@@ -1483,3 +1483,95 @@ export async function reverseCostLoss(id: number): Promise<{ reversed: number }>
   const { data } = await apiClient.post<{ reversed: number }>(`/admin/accounts/${id}/cost-loss/reverse`)
   return data
 }
+
+export interface AntigravityManagerImportOptions {
+  group_ids: number[]
+  proxy_id: number | null
+  concurrency: number
+}
+
+export interface AntigravityManagerImportPreviewRow {
+  index: number
+  email?: string
+  state: 'candidate' | 'invalid' | 'duplicate' | 'existing_duplicate' | 'conflict'
+  error_code?: string
+  existing_account_id?: number
+  existing_updated_at?: string
+  duplicate_of?: number
+}
+
+export interface AntigravityManagerImportPreview {
+  batch_id: string
+  format: string
+  expires_at: string
+  options: AntigravityManagerImportOptions
+  rows: AntigravityManagerImportPreviewRow[]
+}
+
+export interface AntigravityManagerImportRequest {
+  /** Original file text; preserve bytes and duplicate fields for server validation. */
+  data: string
+  options: AntigravityManagerImportOptions
+}
+
+export interface AntigravityManagerImportConfirmRequest extends AntigravityManagerImportRequest {
+  batch_id: string
+  selected_indexes: number[]
+}
+
+export interface AntigravityManagerImportResult {
+  batch_id: string
+  created: number
+  skipped: number
+  errors: number
+  replayed: boolean
+  rows: Array<{
+    index: number
+    email?: string
+    status: 'created' | 'skipped' | 'error'
+    error_code?: string
+    account_id?: number
+  }>
+}
+
+export async function previewAntigravityManagerImport(
+  input: AntigravityManagerImportRequest
+): Promise<AntigravityManagerImportPreview> {
+  const { data } = await apiClient.post<AntigravityManagerImportPreview>(
+    '/admin/accounts/import/antigravity-manager/preview', input
+  )
+  return data
+}
+
+export async function confirmAntigravityManagerImport(
+  input: AntigravityManagerImportConfirmRequest
+): Promise<AntigravityManagerImportResult> {
+  const { data } = await apiClient.post<AntigravityManagerImportResult>(
+    '/admin/accounts/import/antigravity-manager/confirm', input
+  )
+  return data
+}
+
+export interface AntigravityManagerReplacementRequest {
+  batch_id: string
+  data: string
+  index: number
+  target_account_id: number
+  expected_updated_at: string
+  operation_id: string
+}
+
+export interface AntigravityManagerReplacementResult {
+  account_id: number
+  status: 'replaced'
+  replayed: boolean
+}
+
+export async function replaceAntigravityManagerCredentials(
+  input: AntigravityManagerReplacementRequest
+): Promise<AntigravityManagerReplacementResult> {
+  const { data } = await apiClient.post<AntigravityManagerReplacementResult>(
+    '/admin/accounts/import/antigravity-manager/replace', input, { timeout: 80_000 }
+  )
+  return data
+}

@@ -650,6 +650,7 @@ func extractProjectIDFromOnboardResponse(resp map[string]any) string {
 type ModelQuotaInfo struct {
 	RemainingFraction float64 `json:"remainingFraction"`
 	ResetTime         string  `json:"resetTime,omitempty"`
+	RemainingUnknown  bool    `json:"-"`
 }
 
 // ModelInfo 模型信息

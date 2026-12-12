@@ -53,7 +53,7 @@ func TestProvideAccountHandlerInjectsEconomicsServices(t *testing.T) {
 	economics := service.NewAccountEconomicsService(nil, nil, costLoss)
 	h := ProvideAccountHandler(
 		nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		nil, nil, nil, nil, nil, nil, nil, costLoss, economics,
+		nil, nil, nil, nil, nil, nil, nil, costLoss, economics, nil,
 	)
 
 	require.Same(t, costLoss, h.accountCostLoss)

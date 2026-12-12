@@ -8,6 +8,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -64,6 +65,11 @@ func (m *mockSmartRetryUpstream) Do(req *http.Request, proxyURL string, accountI
 
 	resp := m.responses[respIdx]
 	respErr := m.errors[respIdx]
+	if resp == nil && respErr == nil {
+		// A nil slot models a connection failure before sending any request.
+		// A real transport returning (nil, nil) has no such delivery evidence.
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: io.EOF}
+	}
 	if resp == nil {
 		return nil, respErr
 	}

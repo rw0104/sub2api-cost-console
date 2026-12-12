@@ -29,7 +29,7 @@ func antigravityModelSyncAccount(plan string) *Account {
 
 func antigravityModelSyncService() *AccountTestService {
 	return &AccountTestService{
-		antigravityGatewayService: &AntigravityGatewayService{tokenProvider: &AntigravityTokenProvider{}},
+		antigravityGatewayService: &AntigravityGatewayService{tokenProvider: &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}}},
 		cfg:                       upstreamModelSyncTestConfig(),
 	}
 }

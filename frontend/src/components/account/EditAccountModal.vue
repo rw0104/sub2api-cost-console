@@ -8,7 +8,7 @@
     <form
       v-if="account"
       id="edit-account-form"
-      @submit.prevent="handleSubmit"
+      @submit.prevent="managerVerificationBusy || managerVerificationStale ? undefined : handleSubmit()"
       class="space-y-5"
     >
       <div>
@@ -1585,6 +1585,20 @@
         v-if="account.platform === 'antigravity' && account.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
+        <AntigravityManagerVerificationPanel
+          v-if="show"
+          :key="account.id"
+          :account-id="account.id"
+          :account-updated-at="account.updated_at"
+          :disabled="submitting"
+          class="mb-4"
+          @busy-change="managerVerificationBusy = $event"
+          @mutation-started="managerVerificationStale = true"
+          @updated="handleManagerVerificationUpdated"
+        />
+        <p v-if="managerVerificationStale" role="status" class="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+          {{ t('admin.accounts.managerVerification.editorStale') }}
+        </p>
         <label class="input-label">{{ t('admin.accounts.antigravityProjectIdLabel') }}</label>
         <input
           v-model="antigravityProjectId"
@@ -3357,6 +3371,13 @@
         </div>
       </div>
 
+      <AntigravityQuotaProtection
+        v-if="account.platform === 'antigravity' && account.type === 'oauth'"
+        v-model="antigravityProtection"
+        :snapshot="account.extra?.antigravity_quota_snapshot"
+        :disabled="submitting || managerVerificationBusy || managerVerificationStale"
+      />
+
       <!-- Group Selection - 仅标准模式显示 -->
       <GroupSelector
         v-model="form.group_ids"
@@ -3376,7 +3397,7 @@
         <button
           type="submit"
           form="edit-account-form"
-          :disabled="submitting"
+          :disabled="submitting || managerVerificationBusy || managerVerificationStale"
           class="btn btn-primary"
           data-tour="account-form-submit"
         >
@@ -3420,11 +3441,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 
 import { adminAPI } from '@/api/admin'
+import AntigravityQuotaProtection from './AntigravityQuotaProtection.vue'
+import { antigravityQuotaPreview, readAntigravityQuotaPolicy, validAntigravityQuotaPolicy } from './antigravityQuotaProtection'
+import type { AntigravityManagerVerificationView } from '@/api/admin/antigravityManagerVerification'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import type {
@@ -3555,6 +3579,26 @@ const emit = defineEmits<{
   close: []
   updated: [account: Account]
 }>()
+const AntigravityManagerVerificationPanel = defineAsyncComponent(() => import('@/components/admin/account/AntigravityManagerVerificationPanel.vue'))
+const managerVerificationBusy = ref(false)
+const managerVerificationStale = ref(false)
+
+watch([() => props.show, () => props.account?.id], () => {
+  managerVerificationStale.value = false
+  managerVerificationBusy.value = false
+}, { flush: 'sync' })
+
+async function handleManagerVerificationUpdated(view: AntigravityManagerVerificationView) {
+  managerVerificationStale.value = true
+  try {
+    const latest = await adminAPI.accounts.getById(view.account_id)
+    emit('updated', latest)
+  } catch {
+    if (props.show && props.account?.id === view.account_id) {
+      appStore.showError(t('admin.accounts.managerVerification.accountRefreshFailed'))
+    }
+  }
+}
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -4148,6 +4192,7 @@ const readUpstreamRequestIdHeader = (extra: unknown): string => {
   return typeof value === 'string' ? value : ''
 }
 const allowOverages = ref(false) // For antigravity accounts: enable AI Credits overages
+const antigravityProtection = ref(readAntigravityQuotaPolicy())
 const antigravityProjectId = ref('')
 const antigravityModelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const antigravityWhitelistModels = ref<string[]>([])
@@ -4672,6 +4717,22 @@ const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>
   }
 }
 
+// Compare editable values only. The account DTO can contain stale token
+// metadata and the quota snapshot can advance while the editor is open.
+function antigravityDraft() {
+  const policy = antigravityProtection.value
+  return {
+    policy: JSON.stringify(policy.mode === 'off' ? { mode: 'off' } : policy),
+    settings: JSON.stringify([form, autoPauseOnExpired.value, mixedScheduling.value, allowOverages.value, upstreamRequestIdHeader.value]),
+    credentials: JSON.stringify([
+      antigravityProjectId.value, antigravityModelMappings.value, interceptWarmupRequests.value,
+      tempUnschedEnabled.value, tempUnschedRules.value
+    ])
+  }
+}
+
+let initialAntigravityDraft: ReturnType<typeof antigravityDraft> | undefined
+
 const syncFormFromAccount = (newAccount: Account | null) => {
   if (!newAccount) {
     return
@@ -4717,6 +4778,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   // Load mixed scheduling setting (only for antigravity accounts)
   mixedScheduling.value = false
   allowOverages.value = false
+  antigravityProtection.value = readAntigravityQuotaPolicy(newAccount.extra?.antigravity_quota_protection)
 	const extra = newAccount.extra as Record<string, unknown> | undefined
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
@@ -5120,6 +5182,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   }
   editApiKey.value = ''
   savedBillingBaseUrl.value = billingBaseUrl.value
+  initialAntigravityDraft = newAccount.platform === 'antigravity' && newAccount.type === 'oauth'
+    ? antigravityDraft()
+    : undefined
 }
 
 async function loadTLSProfiles() {
@@ -5700,11 +5765,75 @@ const persistGrokMediaEligibility = async (accountID: number, updatedAccount: Ac
   return updatedAccount
 }
 
+async function publishAntigravityUpdate(account: Account) {
+  const policy = readAntigravityQuotaPolicy(account.extra?.antigravity_quota_protection)
+  let latest = account
+  let notice: 'refreshPending' | 'refreshFailed' | 'refreshForbidden' | 'refreshUnavailable' | undefined
+  if (account.status === 'active' && account.schedulable !== false && policy.mode !== 'off') {
+    try {
+      const usage = await adminAPI.accounts.getUsage(account.id, 'active', true)
+      if (usage.is_forbidden || usage.error_code === 'forbidden') notice = 'refreshForbidden'
+      else if (usage.error_code === 'quota_refresh_pending') notice = 'refreshPending'
+      else if (usage.error || usage.error_code) notice = 'refreshFailed'
+      latest = await adminAPI.accounts.getById(account.id)
+      const snapshot = antigravityQuotaPreview(latest.extra?.antigravity_quota_snapshot, policy, Date.now())
+      if (!notice && (!snapshot.fresh || !snapshot.points.some(point => point.remaining !== null) ||
+          (usage.updated_at && Date.parse(usage.updated_at) > snapshot.observed))) {
+        notice = 'refreshUnavailable'
+      }
+    } catch {
+      notice ??= 'refreshFailed'
+    }
+  }
+  if (notice === 'refreshPending') appStore.showInfo(t('admin.accounts.antigravityProtection.refreshPending'))
+  else if (notice) appStore.showWarning(t('admin.accounts.antigravityProtection.' + notice))
+  else appStore.showSuccess(t('admin.accounts.accountUpdated'))
+  emit('updated', latest)
+  handleClose()
+}
+
+async function saveAntigravityPolicyOnly(accountID: number) {
+  submitting.value = true
+  try {
+    const current = antigravityProtection.value
+    const policy = current.mode === 'off' ? { mode: 'off' } : { ...current }
+    // This API performs a JSONB key merge. It never sends the editor's old
+    // credentials, activation state, proxy, or server-owned quota snapshot.
+    const result = await adminAPI.accounts.bulkUpdate([accountID], {
+      extra: { antigravity_quota_protection: policy }
+    })
+    if (result.failed !== 0 || result.success !== 1 ||
+        !result.results.some(row => row.account_id === accountID && row.success) ||
+        (result.success_ids && !result.success_ids.includes(accountID))) {
+      appStore.showError(t('admin.accounts.failedToUpdate'))
+      return
+    }
+    let account: Account
+    try {
+      account = await adminAPI.accounts.getById(accountID)
+    } catch {
+      appStore.showWarning(t('admin.accounts.antigravityProtection.reloadFailed'))
+      handleClose()
+      return
+    }
+    await publishAntigravityUpdate(account)
+  } catch {
+    appStore.showError(t('admin.accounts.failedToUpdate'))
+  } finally {
+    submitting.value = false
+  }
+}
+
 const submitUpdateAccount = async (accountID: number, updatePayload: Record<string, unknown>) => {
   submitting.value = true
   try {
     let updatedAccount = await adminAPI.accounts.update(accountID, withAntigravityConfirmFlag(updatePayload))
     updatedAccount = await persistGrokMediaEligibility(accountID, updatedAccount)
+    if (updatedAccount.platform === 'antigravity' && updatedAccount.type === 'oauth' &&
+        initialAntigravityDraft && antigravityDraft().policy !== initialAntigravityDraft.policy) {
+      await publishAntigravityUpdate(updatedAccount)
+      return
+    }
     appStore.showSuccess(t('admin.accounts.accountUpdated'))
     emit('updated', updatedAccount)
     handleClose()
@@ -5726,8 +5855,22 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 }
 
 const handleSubmit = async () => {
-  if (!props.account) return
+  if (!props.account || submitting.value) return
   const accountID = props.account.id
+
+  const agDraft = initialAntigravityDraft && antigravityDraft()
+  if (agDraft && initialAntigravityDraft) {
+    if (!validAntigravityQuotaPolicy(antigravityProtection.value)) {
+      appStore.showError(t('admin.accounts.antigravityProtection.invalid'))
+      return
+    }
+    if (agDraft.policy !== initialAntigravityDraft.policy &&
+        agDraft.settings === initialAntigravityDraft.settings &&
+        agDraft.credentials === initialAntigravityDraft.credentials) {
+      await saveAntigravityPolicyOnly(accountID)
+      return
+    }
+  }
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
@@ -6165,7 +6308,11 @@ const handleSubmit = async () => {
         newCredentials.model_mapping = antigravityModelMapping
       }
 
-      updatePayload.credentials = newCredentials
+      if (agDraft && agDraft.credentials === initialAntigravityDraft?.credentials) {
+        delete updatePayload.credentials
+      } else {
+        updatePayload.credentials = newCredentials
+      }
     }
 
     // For antigravity accounts, handle mixed_scheduling and allow_overages in extra
@@ -6181,6 +6328,15 @@ const handleSubmit = async () => {
         newExtra.allow_overages = true
       } else {
         delete newExtra.allow_overages
+      }
+      delete newExtra.antigravity_quota_snapshot
+      if (props.account.type === 'oauth') {
+        const policy = antigravityProtection.value
+        if (policy.mode !== 'off') {
+          newExtra.antigravity_quota_protection = { ...policy }
+        } else if (currentExtra.antigravity_quota_protection !== undefined) {
+          newExtra.antigravity_quota_protection = { mode: 'off' }
+        }
       }
       updatePayload.extra = newExtra
     }

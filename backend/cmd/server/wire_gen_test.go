@@ -105,6 +105,10 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // promptAudit
 		nil, // pluginManager
 		service.NewAccountEconomicsService(nil, nil, nil),
+		nil, // antigravityQuotaRefresh
+		nil, // contentModeration
+		nil, // deferred
+		nil, // timingWheel
 	)
 
 	require.NotPanics(t, func() {
