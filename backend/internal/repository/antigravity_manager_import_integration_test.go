@@ -41,7 +41,7 @@ func newAntigravityManagerImportProductionService(t *testing.T) (service.Antigra
 		NewProxyRepository(integrationEntClient, integrationDB),
 		nil, nil, nil, nil, nil, nil, nil, nil,
 		integrationEntClient,
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	importer, ok := admin.(service.AntigravityManagerImporter)
 	require.True(t, ok, "production admin service must expose native import")

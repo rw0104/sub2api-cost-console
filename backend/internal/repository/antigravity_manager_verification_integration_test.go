@@ -20,6 +20,7 @@ import (
 
 type managerVerificationIntegrationClient struct {
 	email, subject, rotated string
+	quotaModel              string
 	refreshes               atomic.Int64
 	identities              atomic.Int64
 	onRefresh               func()
@@ -48,14 +49,18 @@ func (c *managerVerificationIntegrationClient) Project(context.Context, string) 
 }
 func (c *managerVerificationIntegrationClient) Quota(context.Context, string, service.AntigravityManagerVerificationProject) (*service.AntigravityManagerVerificationQuota, error) {
 	remaining := 0.8
-	return &service.AntigravityManagerVerificationQuota{Models: map[string]service.AntigravityManagerVerificationModelQuota{"upstream-model": {RemainingFraction: &remaining}}, ObservedAt: time.Now().UTC()}, nil
+	model := c.quotaModel
+	if model == "" {
+		model = "upstream-model"
+	}
+	return &service.AntigravityManagerVerificationQuota{Models: map[string]service.AntigravityManagerVerificationModelQuota{model: {RemainingFraction: &remaining}}, ObservedAt: time.Now().UTC()}, nil
 }
 
 func managerVerificationIntegrationService(t *testing.T, client service.AntigravityManagerVerificationClient) service.AntigravityManagerAccountLifecycle {
 	t.Helper()
 	accounts := NewAccountRepository(integrationEntClient, integrationDB, nil).(service.AdminAccountRepository)
 	groups := NewGroupRepository(integrationEntClient, integrationDB).(service.AdminGroupRepository)
-	admin := service.NewAdminService(nil, nil, groups, accounts, NewProxyRepository(integrationEntClient, integrationDB), nil, nil, nil, nil, nil, nil, nil, nil, integrationEntClient, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	admin := service.NewAdminService(nil, nil, groups, accounts, NewProxyRepository(integrationEntClient, integrationDB), nil, nil, nil, nil, nil, nil, nil, nil, integrationEntClient, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	lifecycle, err := service.NewAntigravityManagerLifecycleService(admin, func(string, int64) (service.AntigravityManagerVerificationClient, error) { return client, nil })
 	require.NoError(t, err)
 	return lifecycle
@@ -255,7 +260,7 @@ func managerVerificationCompositeIntegrationService(t *testing.T, client service
 	groups := NewGroupRepository(integrationEntClient, integrationDB).(service.AdminGroupRepository)
 	routes := NewCompositeModelRouteRepository(integrationEntClient)
 	resolver := service.NewCompositeRouteResolver(routes)
-	admin := service.NewAdminService(nil, nil, groups, accounts, NewProxyRepository(integrationEntClient, integrationDB), nil, nil, nil, nil, nil, nil, nil, nil, integrationEntClient, nil, nil, nil, nil, nil, nil, routes, resolver, nil, nil)
+	admin := service.NewAdminService(nil, nil, groups, accounts, NewProxyRepository(integrationEntClient, integrationDB), nil, nil, nil, nil, nil, nil, nil, nil, integrationEntClient, nil, nil, nil, nil, nil, nil, routes, resolver, nil, nil, nil)
 	lifecycle, err := service.NewAntigravityManagerLifecycleService(admin, func(string, int64) (service.AntigravityManagerVerificationClient, error) { return client, nil })
 	require.NoError(t, err)
 	return lifecycle, routes
@@ -315,12 +320,16 @@ func TestAntigravityManagerLifecycleProductionCompositeMixedGemini(t *testing.T)
 	f, id, client, _ := managerVerificationIntegrationAccount(t, "subject-"+uuid.NewString())
 	ctx := context.Background()
 	groupID := f.groups[0]
+	// A configured wildcard now claims the model directly. Use a built-in
+	// Gemini mapping so this exercise still depends on mixed scheduling.
+	const model = "gemini-2.5-flash"
+	client.quotaModel = model
 	_, err := integrationEntClient.Group.UpdateOneID(groupID).SetPlatform(service.PlatformComposite).
-		SetModelAllowlist(domain.GroupModelAllowlist{Enabled: true, Models: []string{"gemini-lab-1"}}).Save(ctx)
+		SetModelAllowlist(domain.GroupModelAllowlist{Enabled: true, Models: []string{model}}).Save(ctx)
 	require.NoError(t, err)
 	account, err := f.accounts.GetByID(ctx, id)
 	require.NoError(t, err)
-	account.Credentials["model_mapping"] = map[string]any{"gemini-*": "upstream-model"}
+	delete(account.Credentials, "model_mapping")
 	require.NoError(t, f.accounts.(*accountRepository).UpdateCredentials(ctx, id, account.Credentials))
 	require.NoError(t, f.accounts.UpdateExtra(ctx, id, map[string]any{"mixed_scheduling": true}))
 	lifecycle, routes := managerVerificationCompositeIntegrationService(t, client)
@@ -331,9 +340,9 @@ func TestAntigravityManagerLifecycleProductionCompositeMixedGemini(t *testing.T)
 	})
 	require.NoError(t, err)
 	require.Equal(t, "verified_ready", verified.State)
-	require.True(t, verified.CanActivate, "a Gemini detector decision can select this mixed account via its wildcard mapping")
+	require.True(t, verified.CanActivate, "a Gemini detector decision can select a mixed account via its default mapping")
 	activation := service.AntigravityManagerActivateAccountInput{VerificationID: verified.VerificationID, ExpectedUpdatedAt: verified.AccountUpdatedAt}
-	route := &service.CompositeModelRoute{GroupID: groupID, PublicModel: "gemini-lab-1", MatchType: service.CompositeRouteMatchExact,
+	route := &service.CompositeModelRoute{GroupID: groupID, PublicModel: model, MatchType: service.CompositeRouteMatchExact,
 		TargetPlatform: service.PlatformOpenAI, Endpoint: service.CompositeRouteEndpointAny, Enabled: true}
 	require.NoError(t, routes.Create(ctx, route))
 	t.Cleanup(func() { require.NoError(t, routes.DeleteByGroup(context.Background(), groupID)) })
