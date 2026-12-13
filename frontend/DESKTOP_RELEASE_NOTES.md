@@ -1,40 +1,40 @@
-# Sub2API Cost Console v0.4.15
+# Sub2API Cost Console v0.4.16
 
 ## 主要更新
 
-- 新增 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。在「账号管理」中编辑 OpenAI 账号，获取该账号的模型目录。确认包含 `gpt-6.3-astra` 后再保存映射，并检查分组与渠道设置。
-- 在「使用密钥」中获取模型目录后，如果该密钥可用 GPT-6.3 Astra，新生成的 Codex HTTP 和 WebSocket 配置会优先选用它。OpenCode 配置也新增此模型。
-- 网关内置版本和控制台的模型目录请求同步至 [Codex 0.177.3](https://github.com/openai/codex/releases/tag/rust-v0.177.3)。管理员手动指定的版本仍然优先。
+- 兼容内核升级至 [Sub2API v0.2.29](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)，包含 v0.2.28 的更新。新增 Ollama Cloud 账号、模型和用量展示，支持在渠道监控中配置该平台。
+- 综合分组可让多个平台共同提供同一个公开模型。显式路由优先，账号精确映射优先于通配映射。升级后建议检查跨平台同名模型的可用账号和渠道定价。
+- OpenAI 账号新增服务档位计费配置，自动重置额度可选择触发窗口。使用模型映射或透传时，调度按照实际转发模型判断冷却状态。
+- GPT-6.3 Astra 支持日期快照与 Persistent 推理策略。上游模型目录不可用时可展示本地清单。生成 Codex 配置时，控制台会区分上游发现与本地回退，避免误判账号权限。
 
 ## 当前兼容内核
 
 | 组件 | 版本 |
 | --- | --- |
-| Windows x64 桌面安装包 | 0.4.15 |
-| 兼容内核 | `v0.2.27` |
-| 上游源码 | `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5` |
-| 宿主扩展 | 1.3.34 |
+| Windows x64 桌面安装包 | 0.4.16 |
+| 兼容内核 | `v0.2.29` |
+| 上游源码 | `b0d97176144fddc6e860a011bb43e10397650165` |
+| 宿主扩展 | 1.3.35 |
 | 成本算法 | 1.7.0 |
 
 ## 技术变更
 
-- HTTP、透传和 WebSocket 的 Responses 请求按上游地址和认证状态处理 `x-codex-installation-id`，仅在发往官方端点且已鉴权时保留该请求头。保留流字段排除和推理相关请求头的兼容处理。
-- 内置 [Codex 官方模型描述](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/models-manager/models.json)。GPT-6.3 Astra 的 Codex 窗口默认 272,000，最高 872,000。公开 API 窗口为 1,050,000，最大输出 128,000。实际可用能力取决于账号和上游协议。
-- API 固定推理强度支持 low、medium、high、xhigh 和 max。分组强制 Ultrafast 时会跳过该模型，同时启用 Fast 时采用 Fast。
-- 按[官方价格表](https://developers.openai.com/api/docs/models/gpt-6.3-astra)补充内置价卡。标准短上下文每百万输入、缓存读取、输出令牌分别为 8、0.40、40 美元。超过 272,000 输入令牌时，整次请求分别为 16、0.80、60 美元。Fast 按相应标准价的两倍计算。自定义渠道价格仍按现有配置生效。
+- 保留 Codex 0.177.3 的请求头兼容处理。启用 Zstd 压缩后，先执行插件预处理、请求头观察和保护传输，再对宿主直接发送的适用 Responses 请求压缩。请求诊断记录压缩后的发送长度。
+- Antigravity 账号启用检查与综合分组的候选池、模型归属和混合调度设置保持一致。访问令牌轮换后，旧的配额缓存不再复用。上游返回的重试等待时间会参与调度。
+- 稳定内核保留七项必需能力，包含 `antigravity.native_manager.v1`、插件 V1/V2 兼容、OAuth 保护传输和请求头观察。插件开发包随本版更新。
 
 ## 升级行为
 
-Windows 10 / 11 x64 用户可在「版本与更新」中升级，或退出控制台后运行 [v0.4.15 安装器](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.15)。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。桌面首次启动新版本时会停用已安装插件并保留配置，确认兼容后可重新启用。
+Windows 10 / 11 x64 用户可在「版本与更新」中升级，或退出控制台后运行 [v0.4.16 安装器](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.16)。Windows 原生一键启动沿用「API 接入中心」选定的应用或 CLI。只更新兼容内核时，客户端可从[稳定通道](https://github.com/rw0104/sub2api-cost-console/releases/tag/core-stable)获取 v0.2.29。
 
-从 v0.4.14 升级无需新增数据库迁移。请在升级前备份数据库。升级保留已有账号、模型映射、密钥与客户端配置，不会替换本机 Codex 程序。
+升级前请备份数据库。首次运行新内核会应用 `243_ollama_cloud_channel_monitor_provider.sql`，扩展渠道监控和请求模板支持的平台范围。桌面首次启动新版本时会停用已安装插件并保留配置，确认兼容后可重新启用。
 
 ## 验证结果
 
-回归测试覆盖模型发现、HTTP 与 WebSocket 请求头、推理强度、服务档位、长上下文计价和配置导出。测试采用受控数据，实际授权和配额以供应商返回为准。详见[本版构建与测试记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.15)。
+回归覆盖 GPT-6.3 模型与推理策略、跨平台路由、Antigravity 验证及重试计费、插件升级回滚和停用回退。验证使用受控测试数据，供应商账号权限与额度以实际返回为准。详见[本版构建与测试记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.16)。
 
 ## 回滚说明
 
-如需退回 [v0.4.14](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.14)，先将使用 6.3 Astra 的客户端和映射切回账号已有模型，等在途请求结束后备份数据库。退出控制台，安装旧版并核对兼容内核、插件状态和模型价卡。
+如需回退到 [v0.4.15](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.15)，请先停用旧内核不支持的 Ollama Cloud 账号与监控任务，检查跨平台同名模型的路由，等待在途请求结束并备份数据库。退出控制台后安装旧版，核实实际运行的兼容内核、插件状态和计费配置。
 
-QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.15/docs/PLUGIN_DEVELOPMENT.md)
+QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.16/docs/PLUGIN_DEVELOPMENT.md)
