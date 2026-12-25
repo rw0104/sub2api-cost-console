@@ -38,6 +38,9 @@ func (s *OpenAIGatewayService) BuildLocalCodexModelsFallbackManifest(
 		}
 	}
 	modelIDs := localCodexFallbackModelIDs(group, visible)
+	if s != nil {
+		modelIDs = s.channelService.modelListingFilter(ctx, group.ID).FilterIDs(modelIDs)
+	}
 	if len(modelIDs) == 0 {
 		return nil, false, nil
 	}

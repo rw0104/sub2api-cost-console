@@ -208,6 +208,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 	// 握手头是连接级的：按连接作用域解析变量（不含 request_id），连接池再按
 	// 上报身份分桶（见 normalizeOpenAIWSHandshakeCompatibility）。
 	account.ApplyHeaderOverrides(withHeaderOverrideConnectionScope(ctx), headers)
+	stripCodexSamplingHeaderFields(headers)
 	if getHeaderRaw(headers, openAICodexInstallationIDHeader) != "" {
 		// An unresolved destination must not receive a stable installation ID.
 		targetURL, err := s.buildOpenAIResponsesWSURL(account)
@@ -239,6 +240,10 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 		payload[k] = v
 	}
 
+	// A WS attempt may rewrite metadata. Do not change the source used for retries.
+	if meta := cloneCodexClientMetadata(reqBody["client_metadata"]); meta != nil {
+		payload["client_metadata"] = meta
+	}
 	delete(payload, "background")
 	if _, exists := payload["stream"]; !exists {
 		payload["stream"] = true
@@ -263,12 +268,18 @@ func setOpenAIWSTurnMetadata(payload map[string]any, turnMetadata string) {
 
 	switch existing := payload["client_metadata"].(type) {
 	case map[string]any:
+		if hasCodexTurnMetadata(existing) {
+			return
+		}
 		existing[openAIWSTurnMetadataHeader] = metadata
 		payload["client_metadata"] = existing
 	case map[string]string:
 		next := make(map[string]any, len(existing)+1)
 		for k, v := range existing {
 			next[k] = v
+		}
+		if hasCodexTurnMetadata(next) {
+			return
 		}
 		next[openAIWSTurnMetadataHeader] = metadata
 		payload["client_metadata"] = next
@@ -691,6 +702,14 @@ func openAIWSRawItemsHasPrefix(items []json.RawMessage, prefix []json.RawMessage
 		// 快路径：客户端逐字节重发历史时直接比较，避免整轮历史的解码/再编码。
 		if bytes.Equal(bytes.TrimSpace(prefix[idx]), bytes.TrimSpace(items[idx])) {
 			continue
+		}
+		// No valid JSON object/array can normalize to a scalar, or vice
+		// versa. The same holds for our invalid-JSON fallback (trim only).
+		// Avoid decoding a large replayed message just to compare it with
+		// a new string input on the next turn.
+		prev, cur := bytes.TrimSpace(prefix[idx]), bytes.TrimSpace(items[idx])
+		if len(prev) > 0 && len(cur) > 0 && prev[0] != cur[0] && (prev[0] == '{' || prev[0] == '[' || cur[0] == '{' || cur[0] == '[') {
+			return false
 		}
 		previousNormalized := normalizeOpenAIWSJSONForCompareOrRaw(prefix[idx])
 		currentNormalized := normalizeOpenAIWSJSONForCompareOrRaw(items[idx])

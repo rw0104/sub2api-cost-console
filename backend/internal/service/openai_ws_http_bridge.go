@@ -60,13 +60,15 @@ func decodeOpenAIWSHTTPBridgeLoweredTools(raw json.RawMessage) []any {
 	return tools
 }
 
+// Both callers supply an already-normalized object (json.Marshal in
+// prepareOpenAIWSHTTPBridgeBody / tool adaptation). It has unique keys. Only
+// copy tools; unmarshalling every raw field would copy the full conversation.
 func openAIWSHTTPBridgeRawField(body []byte, name string) (json.RawMessage, bool) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
+	value := gjson.Get(openAIWSPayloadStringView(body), name)
+	if !value.Exists() {
 		return nil, false
 	}
-	raw, present := fields[name]
-	return append(json.RawMessage(nil), raw...), present
+	return json.RawMessage(value.Raw), true
 }
 
 func openAIWSHTTPBridgeToolUpstreamName(account *Account) string {
@@ -527,12 +529,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			body = liteBody
 		}
 	}
+	if body, err = compactOpenAIWSHTTPBridgeAdditionalToolsIDs(account, body); err != nil {
+		return nil, fmt.Errorf("normalize http bridge additional_tools ids: %w", err)
+	}
 
 	buildUpstreamRequest := func(requestBody []byte) (*http.Request, error) {
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 		defer releaseUpstreamCtx()
-		// 桥接后的 HTTP 请求体就是保护传输的比较基线；重试改写请求体时会重新捕获。
-		upstreamCtx = s.withProtectionOriginal(upstreamCtx, account, requestBody)
 		var upstreamReq *http.Request
 		var buildErr error
 		if account.Platform == PlatformGrok {
@@ -608,7 +611,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
-		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
+		if !markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil) {
+			MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, resp.Header.Get("x-request-id"))
+		}
 		if resp.StatusCode == http.StatusBadRequest &&
 			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
@@ -825,8 +830,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
 			parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
 		}
-		if eventType == "error" || eventType == "response.failed" {
-			markOpenAICyberPolicyEvent(c, upstreamMessage, http.StatusOK, &usage)
+		switch eventType {
+		case "error", "response.failed":
+			if !markOpenAICyberPolicyEvent(c, upstreamMessage, http.StatusOK, &usage) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, upstreamMessage, "")
+			}
+		case "response.incomplete":
+			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, upstreamMessage, "")
 		}
 		imageCounter.AddSSEData(upstreamMessage)
 
@@ -1046,6 +1056,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 }
 
 func resolveGrokWSCacheIdentity(c *gin.Context, account *Account, seedPayload, currentPayload []byte, originalModel string) (string, error) {
+	// Same exclusions as resolveGrokCacheIdentity. Do not reparse and
+	// normalize the conversation seed when cache routing is inapplicable.
+	if getAPIKeyIDFromContext(c) <= 0 || isOpenAIResponsesCompactPath(c) {
+		return "", nil
+	}
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, seedPayload)
 	if err != nil {
 		return "", err
@@ -1073,4 +1088,23 @@ func resolveGrokWSUpstreamModel(account *Account, body []byte, originalModel str
 		upstreamModel = grokDefaultResponsesModel
 	}
 	return upstreamModel
+}
+
+// compactOpenAIWSHTTPBridgeAdditionalToolsIDs gives a WebSocket frame that the
+// HTTP bridge forwards upstream over HTTP the same additional_tools id
+// compaction an OAuth HTTP request gets in
+// normalizeOpenAIResponsesCompatibilityBodyWithOptions. WebSocket frames keep
+// the client's ids; once bridged, the frame is an HTTP request again.
+func compactOpenAIWSHTTPBridgeAdditionalToolsIDs(account *Account, body []byte) ([]byte, error) {
+	if account == nil || !account.IsOpenAI() || !account.IsOpenAIOAuthLike() {
+		return body, nil
+	}
+	next, changed, err := normalizeCodexAdditionalToolsIDsBody(body)
+	if err != nil {
+		return body, err
+	}
+	if !changed {
+		return body, nil
+	}
+	return next, nil
 }

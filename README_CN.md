@@ -149,6 +149,16 @@
 <td>Modelflare：满血稳定不掺水，低成本享受全球 SOTA 模型。站点由美国 LLC 主体 Havenbyte LLC 运营，支持 GPT、Claude、Gemini、Grok 等主流模型和常用兼容协议，还支持 40 多种图片和视频模型。缓存补偿是一大亮点：部分 OpenAI 价格优先、稳定和高级分组提供每日 65%、75%、85% 的缓存命中率保障，符合条件的请求没达到目标的，平台补偿差额，结算后可在用量看板查看。特惠活动：单笔充值 US$20 即可解锁 0.015 倍价格倍率的 GPT 特惠分组，单笔充值 US$50 即可解锁 0.03 倍价格倍率的 Claude 特惠分组。通过<a href="https://modelflare.dev/zh/sign-up?utm_source=github&utm_campaign=sub2api">专属链接</a>注册即可参与</td>
 </tr>
 
+<tr>
+<td width="180"><a href="https://flewip.com/?utm_source=sub2api&utm_medium=referral&utm_campaign=sub2api"><img src="assets/partners/logos/flewip.jpg" alt="FlewIP" width="150"></a></td>
+<td><a href="https://flewip.com/?utm_source=sub2api&utm_medium=referral&utm_campaign=sub2api">FlewIP</a> 为开发者、企业及数据驱动型项目提供可靠的全球代理解决方案。凭借覆盖 190+ 个国家的住宅代理与静态 ISP 代理、灵活的轮换与粘性会话，以及 HTTP(S)/SOCKS5 协议支持，FlewIP 助力网页抓取、AI 工作流、自动化、SEO 监控及电商调研。住宅代理低至 $0.18/GB，美国静态 ISP 代理低至 $2/IP/月。永不过期的住宅流量与灵活的无限带宽套餐，助您更轻松地扩展业务规模。<a href="https://flewip.com/?utm_source=sub2api&utm_medium=referral&utm_campaign=sub2api">立即开始免费试用</a>，探索 FlewIP 的全球代理网络。</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://modelflare.dev/zh/sign-up?utm_source=github&utm_campaign=sub2api"><img src="assets/partners/logos/modelflare.png" alt="Modelflare" width="150"></a></td>
+<td>Modelflare：满血稳定不掺水，低成本享受全球 SOTA 模型。站点由美国 LLC 主体 Havenbyte LLC 运营，支持 GPT、Claude、Gemini、Grok 等主流模型和常用兼容协议，还支持 40 多种图片和视频模型。缓存补偿是一大亮点：部分 OpenAI 价格优先、稳定和高级分组提供每日 65%、75%、85% 的缓存命中率保障，符合条件的请求没达到目标的，平台补偿差额，结算后可在用量看板查看。特惠活动：单笔充值 US$20 即可解锁 0.015 倍价格倍率的 GPT 特惠分组，单笔充值 US$50 即可解锁 0.03 倍价格倍率的 Claude 特惠分组。通过<a href="https://modelflare.dev/zh/sign-up?utm_source=github&utm_campaign=sub2api">专属链接</a>注册即可参与</td>
+</tr>
+
 </table>
 
 ## 项目概述
@@ -725,12 +735,14 @@ OAuth / Setup Token 图片请求使用 Responses 主控模型调用 `image_gener
 
 ## TypeSafe / Jev 使用说明
 
-Sub2API 支持使用 TypeSafe API Key 账户，通过 Jev 原生、非流式的 System One 协议调用模型。
+Sub2API 支持使用 TypeSafe 与 Ollama Cloud API Key 账户，通过原生、非流式的 System One 协议调用模型。
 
-- 平台：`typesafe`；账号类型：API Key
-- 默认上游：`https://api.typesafe.ai`
-- 对外端点：`POST /v1/systemone`
-- 模型：`jev-latest`，TypeSafe 分组的 `/v1/models` 也会返回该模型
+- 平台：`typesafe` 与 `ollama_cloud`；账号类型：API Key
+- 默认上游：TypeSafe 为 `https://api.typesafe.ai`；Ollama Cloud 账号使用其配置的 Ollama Cloud 上游地址
+- 对外端点：`POST /v1/systemone`，System One 原生协议端点，不再限定单一模型名
+- 模型：TypeSafe 账号的公开模型来自 `credentials.model_mapping` 的键（映射为空时默认 `jev-latest`，TypeSafe 分组的 `/v1/models` 也会返回该模型）。因此可以把 `jev-1.16.0` 作为公开模型，或配置 `jev-latest` → `jev-1.16.0` 的映射。
+- Ollama Cloud API Key 账号也可通过 `/v1/systemone` 提供由 `model_mapping` 的键或 `extra.allowed_models` 声明的模型（例如 System One 模型 `clef-2`）。
+- 模型必须可计价（基础价、分组价或渠道价），无定价的模型会在任何上游请求前以 HTTP `400` 拒绝。
 - 问题类型：`noul`、`choice`、`score`
 
 请求和成功响应保持 System One 原生 JSON 结构。该端点不兼容 Chat Completions、Responses、Anthropic Messages 或流式客户端。
@@ -744,7 +756,7 @@ curl https://your-sub2api.example.com/v1/systemone \
   --data '{"model":"jev-latest","state":"待评估文本","questions":{"safety":{"type":"noul","instructions":"评估文本是否不安全"}}}'
 ```
 
-`jev-latest` 内置价格为输入 `$0.042/百万 tokens`、输出 `$0`，渠道定价可以覆盖。凭据、欠费、权限、限流、过载、服务端和网络错误（`401`、`402`、`403`、`429`、`529`、`5xx`、传输错误）沿用现有账号错误策略（含自定义错误码与临时不可调度规则）并切换账号；请求错误（`400`、`413`、`422`）不会切换账号重试，也不会改变账号状态。TypeSafe 分组（以及路由到 TypeSafe 的 Composite 请求）调用 Messages、Chat Completions、Responses、count_tokens 时返回 `404`。
+`jev-latest`、带版本的 `jev-*`（如 `jev-1.16.0`、`jev-1.14.0`、`jev-1.13.0`）与 `jev-preview` 别名的内置标准价为输入 `$0.042/百万 tokens`、输出 `$0`；Clef 与 Clef-2 为输入 `$0.24/百万 tokens`、输出免费。基础价（LiteLLM/内置回退）、分组价或渠道价均可覆盖。计费解析链上无定价的模型会在任何上游请求前以 HTTP `400` 拒绝。凭据、欠费、权限、限流、过载、服务端和网络错误（`401`、`402`、`403`、`429`、`529`、`5xx`、传输错误）沿用现有账号错误策略（含自定义错误码与临时不可调度规则）并切换账号；请求错误（`400`、`413`、`422`）不会切换账号重试，也不会改变账号状态。TypeSafe 分组（以及路由到 TypeSafe 的 Composite 请求）调用 Messages、Chat Completions、Responses、count_tokens 时返回 `404`。
 
 ---
 

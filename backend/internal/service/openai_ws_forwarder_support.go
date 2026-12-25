@@ -75,6 +75,13 @@ func (s *OpenAIGatewayService) performOpenAIWSGeneratePrewarm(
 	for k, v := range payload {
 		prewarmPayload[k] = v
 	}
+	if meta := cloneCodexClientMetadata(payload["client_metadata"]); meta != nil {
+		delete(meta, codexWSClientSessionKey)
+		if raw, ok := meta[openAIWSTurnMetadataHeader].(string); ok {
+			meta[openAIWSTurnMetadataHeader] = codexTurnMetadataForReplay(raw)
+		}
+		prewarmPayload["client_metadata"] = meta
+	}
 	prewarmPayload["generate"] = false
 	prewarmPayloadJSON := payloadAsJSONBytes(prewarmPayload)
 

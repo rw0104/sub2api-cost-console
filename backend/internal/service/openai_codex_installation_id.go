@@ -20,9 +20,14 @@ func filterCodexInstallationID(headers http.Header, targetURL string) bool {
 		return false
 	}
 	auth := strings.TrimSpace(headers.Get("Authorization"))
-	if auth == "" || strings.EqualFold(auth, "Bearer") {
+	if auth == "" || strings.EqualFold(auth, "Bearer") || !isTrustedCodexResponsesEndpoint(targetURL) {
 		return false
 	}
+	headers.Set(openAICodexInstallationIDHeader, id)
+	return true
+}
+
+func isTrustedCodexResponsesEndpoint(targetURL string) bool {
 	endpoint, err := url.Parse(targetURL)
 	if err != nil || strings.Contains(targetURL, "#") {
 		return false
@@ -32,9 +37,5 @@ func filterCodexInstallationID(headers http.Header, targetURL string) bool {
 	}
 	apiResponses := endpoint.Path == "/v1/responses" && isStrictOfficialOpenAIURL(endpoint, "api.openai.com")
 	codexResponses := endpoint.Path == "/backend-api/codex/responses" && isStrictOfficialOpenAIURL(endpoint, "chatgpt.com")
-	if !apiResponses && !codexResponses {
-		return false
-	}
-	headers.Set(openAICodexInstallationIDHeader, id)
-	return true
+	return apiResponses || codexResponses
 }

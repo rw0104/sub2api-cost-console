@@ -7,6 +7,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, readonly, onScopeDispose } from 'vue'
 import { expireAuthSession, markAuthSessionEstablished, onAuthSessionInvalidated } from '@/api/authSession'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
+import { getStoredUserID } from '@/api/tokenRefresh'
 import type {
   User,
   LoginRequest,
@@ -22,6 +23,17 @@ const TOKEN_EXPIRES_AT_KEY = 'token_expires_at' // 存储过期时间戳而非�
 const PENDING_AUTH_SESSION_KEY = 'pending_auth_session'
 const AUTO_REFRESH_INTERVAL = 60 * 1000 // 60 seconds for user data refresh
 const TOKEN_REFRESH_BUFFER = 120 * 1000 // 120 seconds before expiry to refresh token
+
+function sessionChangedError() {
+  return Object.assign(new Error('Authentication session changed while refreshing.'), {
+    status: 401,
+    code: 'AUTH_SESSION_CHANGED'
+  })
+}
+
+function sessionChanged(error: unknown) {
+  return (error as { code?: string } | null)?.code === 'AUTH_SESSION_CHANGED'
+}
 
 type PendingAuthTokenField = 'pending_auth_token' | 'pending_oauth_token'
 
@@ -86,7 +98,11 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingAuthSession = ref<PendingAuthSessionSummary | null>(null)
   let refreshIntervalId: ReturnType<typeof setInterval> | null = null
   let tokenRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null
+  // Session changes invalidate in-flight work. Token rotation keeps the same generation.
   let sessionGeneration = 0
+  // Timer, dashboard and payment profile reads can complete out of order.
+  let profileRequest = 0
+  let appliedProfileRequest = 0
   onScopeDispose(onAuthSessionInvalidated(() => clearAuth({ preservePendingAuthSession: true })))
 
   // ==================== Computed ====================
@@ -118,6 +134,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (savedToken && savedUser) {
       try {
+        sessionGeneration += 1
         token.value = savedToken
         user.value = JSON.parse(savedUser)
         refreshTokenValue.value = savedRefreshToken
@@ -392,6 +409,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const userData = await refreshUser()
+      if (generation !== sessionGeneration) throw sessionChangedError()
       startAutoRefresh()
 
       // Start proactive token refresh if we have refresh token and expiry info
@@ -403,7 +421,7 @@ export const useAuthStore = defineStore('auth', () => {
       clearPendingAuthSession()
       return userData
     } catch (error) {
-      if (generation === sessionGeneration && (error as { code?: string }).code !== 'AUTH_SESSION_CHANGED') {
+      if (generation === sessionGeneration && !sessionChanged(error)) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error
@@ -454,11 +472,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     const generation = sessionGeneration
+    const request = ++profileRequest
+    const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
     try {
       const response = await authAPI.getCurrentUser()
-      if (generation !== sessionGeneration) {
-        throw { status: 401, code: 'AUTH_SESSION_CHANGED', message: 'Authentication session changed while loading user information.' }
+      const currentToken = localStorage.getItem(AUTH_TOKEN_KEY)
+      if (
+        generation !== sessionGeneration ||
+        (savedToken !== currentToken && (!currentToken || getStoredUserID() !== response.data.id))
+      ) {
+        throw sessionChangedError()
       }
+      // A later request that failed does not supersede this successful read.
+      if (request < appliedProfileRequest && user.value) return user.value
+      appliedProfileRequest = request
       if (response.data.run_mode) {
         runMode.value = response.data.run_mode
       }
@@ -470,9 +497,13 @@ export const useAuthStore = defineStore('auth', () => {
 
       return userData
     } catch (error) {
-      // If refresh fails with 401, clear auth state
-      const failure = error as { status?: number; code?: string }
-      if (generation === sessionGeneration && failure.status === 401 && failure.code !== 'AUTH_SESSION_CHANGED') {
+      // A superseded request or a session replacement cannot sign out the current user.
+      if (
+        (error as { status?: number } | null)?.status === 401 &&
+        generation === sessionGeneration &&
+        request === profileRequest &&
+        !sessionChanged(error)
+      ) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error

@@ -424,14 +424,30 @@ v0.4.5 的上游 v0.2.19 同步、Codex 0.162+ 基础提示词对齐、冷模型
 
 ## TypeSafe / Jev Support
 
-The v0.2.12 core adds TypeSafe API-key accounts through Jev's native, non-streaming System One protocol.
+Sub2API supports TypeSafe and Ollama Cloud API-key accounts through the native, non-streaming System One protocol.
 
-- Platform: `typesafe`; account type: API Key
-- Default upstream: `https://api.typesafe.ai`
-- Public endpoint: `POST /v1/systemone`
-- Model: `jev-latest`, also returned by `/v1/models` for TypeSafe groups
+- Platforms: `typesafe` and `ollama_cloud`; account type: API Key
+- Default upstream: `https://api.typesafe.ai` for TypeSafe; Ollama Cloud accounts use their configured Ollama Cloud upstream
+- Public endpoint: `POST /v1/systemone`, the native System One protocol endpoint; it is not limited to a single model name
+- Models: for TypeSafe accounts, public models are the keys of `credentials.model_mapping` (an empty mapping defaults to `jev-latest`, which `/v1/models` also returns for TypeSafe groups). This allows e.g. `jev-1.16.0` as a public model, or mapping `jev-latest` → `jev-1.16.0`.
+- Ollama Cloud API-key accounts can also serve `/v1/systemone` for models declared via `model_mapping` keys or `extra.allowed_models` (for example the System One model `clef-2`).
+- Models must be priceable (base, group, or channel pricing); unpriced models are rejected with HTTP `400` before any upstream call.
+- Questions: `noul`, `choice`, and `score`
 
-Requests retain the native System One JSON structure. The endpoint is not compatible with Chat Completions, Responses, Anthropic Messages, or streaming clients. TypeSafe groups and Composite requests routed to TypeSafe reject those incompatible interfaces with `404`.
+Requests and successful responses retain the native System One JSON structure. This endpoint is not compatible with Chat Completions, Responses, Anthropic Messages, or streaming clients.
+
+Question validation follows the TypeSafe OpenAPI wire schema (also used by SDK v0.5.7). `instructions` may be omitted or `null` for all question types. Noul `criteria` may be omitted or `null`; its `true`/`false` descriptions and Choice descriptions accept strings, objects, arrays, or `null`. Score `criteria` must be a non-empty array of string, object, or array descriptions; a single level is valid. SDK integer-keyed Score maps are normalized to arrays by the SDK before sending.
+
+```bash
+curl https://your-sub2api.example.com/v1/systemone \
+  -H 'Authorization: Bearer sk-your-sub2api-key' \
+  -H 'Content-Type: application/json' \
+  --data '{"model":"jev-latest","state":"Text to evaluate","questions":{"safety":{"type":"noul","instructions":"Evaluate whether the text is unsafe"}}}'
+```
+
+The built-in price for `jev-latest`, versioned `jev-*` IDs (for example `jev-1.16.0`, `jev-1.14.0`, `jev-1.13.0`), and the `jev-preview` alias is the standard `$0.042` per million input tokens, with `$0` for output tokens; Clef and Clef-2 are `$0.24` per million input tokens, with output free. Base (LiteLLM/fallback), group, or channel pricing can override these prices. Models without pricing on the billing resolution chain are rejected with HTTP `400` before any upstream call. Credential, billing, permission, rate-limit, overload, server, and network failures (`401`, `402`, `403`, `429`, `529`, `5xx`, transport errors) use the existing account error policy (including custom error codes and temporary-unschedulable rules) and fail over to another account; request errors (`400`, `413`, and `422`) are returned without retrying another account and never change account state. TypeSafe groups (and Composite requests routed to TypeSafe) reject Messages, Chat Completions, Responses, and count_tokens requests with `404`.
+
+---
 
 ## Antigravity Support
 

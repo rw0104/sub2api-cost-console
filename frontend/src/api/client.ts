@@ -188,7 +188,10 @@ apiClient.interceptors.response.use(
         })
       }
 
-      if (status === 401) {
+      // The upstream account can lose authorization while the admin session is valid.
+      const quotaAuthFailure = apiData.reason === 'OPENAI_QUOTA_UPSTREAM_ERROR' ||
+        apiData.reason === 'OPENAI_QUOTA_RESET_UPSTREAM_ERROR'
+      if (status === 401 && !quotaAuthFailure) {
         const isAuthEndpoint =
           url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh')
         if (!isAuthEndpoint) {

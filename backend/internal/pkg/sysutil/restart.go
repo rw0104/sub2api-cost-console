@@ -4,23 +4,36 @@ package sysutil
 import (
 	"log"
 	"os"
-	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
-// RestartService triggers a service restart by gracefully exiting.
-//
-// This relies on systemd's Restart=always configuration to automatically
-// restart the service after it exits. This is the industry-standard approach:
-//   - Simple and reliable
-//   - No sudo permissions needed
-//   - No complex process management
-//   - Leverages systemd's native restart capability
-//
-// Prerequisites:
-//   - Linux OS with systemd
-//   - Service configured with Restart=always in systemd unit file
+var (
+	reloadMu   sync.RWMutex
+	reloadHook func() error
+)
+
+// SetSupervisorReloadFunc registers a zero-downtime reload callback provided by
+// the in-process blue-green supervisor worker runtime.
+func SetSupervisorReloadFunc(fn func() error) {
+	reloadMu.Lock()
+	reloadHook = fn
+	reloadMu.Unlock()
+}
+
+// HasSupervisorReload reports whether the current process can trigger a
+// zero-downtime supervisor reload without exiting PID 1 / MainPID.
+func HasSupervisorReload() bool {
+	reloadMu.RLock()
+	ok := reloadHook != nil
+	reloadMu.RUnlock()
+	return ok
+}
+
+// RestartService defers to the desktop shell for managed sidecars, requests a
+// worker switch under the built-in supervisor, and uses the platform fallback
+// when running standalone.
 func RestartService() error {
 	if desktopModeEnabled() {
 		log.Println("Desktop supervisor requested; exiting so the managed backend can restart")
@@ -31,21 +44,16 @@ func RestartService() error {
 		return nil
 	}
 
-	if runtime.GOOS != "linux" {
-		log.Println("Service restart via exit only works on Linux with systemd")
-		return nil
+	reloadMu.RLock()
+	fn := reloadHook
+	reloadMu.RUnlock()
+
+	if fn != nil {
+		log.Println("Initiating zero-downtime blue-green worker reload via supervisor...")
+		return fn()
 	}
 
-	log.Println("Initiating service restart by graceful exit...")
-	log.Println("systemd will automatically restart the service (Restart=always)")
-
-	// Give a moment for logs to flush and response to be sent
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		os.Exit(0)
-	}()
-
-	return nil
+	return fallbackRestartService()
 }
 
 func desktopModeEnabled() bool {
@@ -65,10 +73,9 @@ func IsDesktopMode() bool {
 }
 
 // RestartServiceAsync is a fire-and-forget version of RestartService.
-// It logs errors instead of returning them, suitable for goroutine usage.
 func RestartServiceAsync() {
 	if err := RestartService(); err != nil {
 		log.Printf("Service restart failed: %v", err)
-		log.Println("Please restart the service manually: sudo systemctl restart sub2api")
+		log.Println("Please restart the service manually (e.g. sudo systemctl restart sub2api)")
 	}
 }
