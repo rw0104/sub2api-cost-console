@@ -172,10 +172,15 @@ func TestAntigravityManagerVerificationHTTPBoundsBodyAndRejectsRedirects(t *test
 
 func TestAntigravityManagerVerificationHTTPFixedQuotaEndpointMatchesHostPolicy(t *testing.T) {
 	for _, test := range []struct{ plan, mode, endpoint string }{
-		{"Free", "", antigravityVerificationProdBaseURL},
+		{"Free", "", antigravityVerificationDailyBaseURL},
+		{"free-tier", "", antigravityVerificationDailyBaseURL},
+		{"Plus", "", antigravityVerificationDailyBaseURL},
 		{"Pro", "", antigravityVerificationDailyBaseURL},
 		{"Ultra", "", antigravityVerificationDailyBaseURL},
+		{"unknown", "", antigravityVerificationProdBaseURL},
+		{"", "", antigravityVerificationProdBaseURL},
 		{"Free", "daily", antigravityVerificationDailyBaseURL},
+		{"Free", "prod", antigravityVerificationProdBaseURL},
 		{"Pro", "prod", antigravityVerificationProdBaseURL},
 	} {
 		t.Run(test.plan+test.mode, func(t *testing.T) {

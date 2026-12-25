@@ -105,11 +105,13 @@ func TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort(t *testin
 
 	for _, model := range []string{"gpt-5.4", "gpt-6.3-astra"} {
 		for _, stream := range []bool{false, true} {
-			for _, tc := range []struct{ pinned, update string }{
-				{"low", "high"},
-				{"high", "low"},
-				{"low", "low"},
-				{"high", ""},
+			// The host translates the active Responses update to the single Chat
+			// effort field. Usage must follow the serialized value on both paths.
+			for _, tc := range []struct{ pinned, update, want string }{
+				{"low", "high", "high"},
+				{"high", "low", "low"},
+				{"low", "low", "low"},
+				{"high", "", "high"},
 			} {
 				t.Run(fmt.Sprintf("%s/stream=%t/pinned=%s/update=%s", model, stream, tc.pinned, tc.update), func(t *testing.T) {
 					input := `{"role":"user","content":"hello"}`
@@ -118,7 +120,8 @@ func TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort(t *testin
 					}
 					body := []byte(fmt.Sprintf(`{"model":%q,"stream":%t,"reasoning":{"effort":%q},"input":[%s]}`, model, stream, tc.pinned, input))
 					sent, recorded := forward(t, model, stream, body)
-					require.Equal(t, tc.pinned, sent.String())
+					require.True(t, sent.Exists())
+					require.Equal(t, tc.want, sent.String())
 					require.NotNil(t, recorded)
 					require.Equal(t, sent.String(), *recorded)
 				})
@@ -128,6 +131,14 @@ func TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort(t *testin
 
 	t.Run("update without a pinned effort", func(t *testing.T) {
 		body := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"max"}}]}`)
+		sent, recorded := forward(t, "gpt-6.3-astra", false, body)
+		require.Equal(t, "max", sent.String())
+		require.NotNil(t, recorded)
+		require.Equal(t, sent.String(), *recorded)
+	})
+
+	t.Run("no effort on either surface", func(t *testing.T) {
+		body := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`)
 		sent, recorded := forward(t, "gpt-6.3-astra", false, body)
 		require.False(t, sent.Exists())
 		require.Nil(t, recorded)

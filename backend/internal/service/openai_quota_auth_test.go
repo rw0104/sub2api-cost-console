@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -44,6 +45,7 @@ func TestOpenAIQuotaRefreshRevokedToken(t *testing.T) {
 		name         string
 		body         string
 		status       int
+		wantStatus   int // Ordinary upstream authorization failures must not expire an admin session.
 		shadow       bool
 		readOnly     bool
 		stale        bool
@@ -51,17 +53,18 @@ func TestOpenAIQuotaRefreshRevokedToken(t *testing.T) {
 		failWrite    bool
 		wantError    bool
 	}{
-		{name: "revoked", body: revoked, status: 401, wantError: true},
-		{name: "shadow uses parent", body: revoked, status: 401, shadow: true, wantError: true},
-		{name: "code beyond display truncation", body: `{"error":{"message":"` + strings.Repeat("x", 300) + `","code":"token_invalidated"}}`, status: 401, wantError: true},
-		{name: "explicit message without code", body: `{"error":{"message":"Encountered invalidated OAuth token for user private-id"}}`, status: 401, wantError: true},
-		{name: "refreshable expiry", body: `{"error":{"code":"token_expired"}}`, status: 401},
-		{name: "generic 401", body: `{"error":{"message":"Unauthorized"}}`, status: 401},
-		{name: "rate limit", body: revoked, status: 429},
-		{name: "read only", body: revoked, status: 401, readOnly: true},
-		{name: "old cached token", body: revoked, status: 401, stale: true},
-		{name: "reauthorized during request", body: revoked, status: 401, reauthorized: true},
-		{name: "failed write", body: revoked, status: 401, failWrite: true},
+		{name: "revoked", body: revoked, status: 401, wantStatus: 401, wantError: true},
+		{name: "shadow uses parent", body: revoked, status: 401, wantStatus: 401, shadow: true, wantError: true},
+		{name: "code beyond display truncation", body: `{"error":{"message":"` + strings.Repeat("x", 300) + `","code":"token_invalidated"}}`, status: 401, wantStatus: 401, wantError: true},
+		{name: "explicit message without code", body: `{"error":{"message":"Encountered invalidated OAuth token for user private-id"}}`, status: 401, wantStatus: 401, wantError: true},
+		{name: "refreshable expiry", body: `{"error":{"code":"token_expired"}}`, status: 401, wantStatus: 502},
+		{name: "generic 401", body: `{"error":{"message":"Unauthorized"}}`, status: 401, wantStatus: 502},
+		{name: "forbidden", body: `{"error":{"message":"Forbidden"}}`, status: 403, wantStatus: 502},
+		{name: "rate limit", body: revoked, status: 429, wantStatus: 429},
+		{name: "read only", body: revoked, status: 401, wantStatus: 502, readOnly: true},
+		{name: "old cached token", body: revoked, status: 401, wantStatus: 401, stale: true},
+		{name: "reauthorized during request", body: revoked, status: 401, wantStatus: 401, reauthorized: true},
+		{name: "failed write", body: revoked, status: 401, wantStatus: 401, failWrite: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
@@ -104,7 +107,14 @@ func TestOpenAIQuotaRefreshRevokedToken(t *testing.T) {
 			}
 			usage, err := query(context.Background(), id)
 			require.Nil(t, usage)
-			require.Equal(t, tc.status, infraerrors.Code(err))
+			require.Equal(t, tc.wantStatus, infraerrors.Code(err))
+			switch tc.wantStatus {
+			case http.StatusBadGateway:
+				require.Contains(t, infraerrors.Message(err), fmt.Sprintf("upstream returned %d", tc.status))
+			case http.StatusUnauthorized:
+				require.Contains(t, infraerrors.Message(err), "Token revoked (401)")
+				require.NotContains(t, infraerrors.Message(err), "private-id")
+			}
 			require.Equal(t, "OPENAI_QUOTA_UPSTREAM_ERROR", infraerrors.Reason(err))
 			require.Equal(t, StatusActive, shadow.Status)
 			require.True(t, shadow.Schedulable)
