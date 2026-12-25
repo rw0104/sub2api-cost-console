@@ -17,6 +17,26 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/sysutil"
 )
 
+// Only supervised Unix workers exchange messages over inherited pipes.
+const (
+	defaultWorkerReadyTimeout = 300 * time.Second
+
+	cmdDrain         = "DRAIN"
+	cmdShutdown      = "SHUTDOWN"
+	cmdForceShutdown = "FORCE_SHUTDOWN"
+
+	evtReady  = "READY"
+	evtReload = "RELOAD"
+)
+
+func newManagedListener(inner net.Listener) *managedListener {
+	return &managedListener{
+		Listener:       inner,
+		acceptingCh:    make(chan struct{}),
+		releaseServeCh: make(chan struct{}),
+	}
+}
+
 // InitRuntime initializes the current process's graceful runtime:
 //   - when spawned as a supervised worker (SUB2API_WORKER=1), it reconstructs
 //     the inherited TCP listener (FD 3) and hooks control/event pipes (FD 4/5);

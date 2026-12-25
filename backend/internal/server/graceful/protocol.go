@@ -26,15 +26,6 @@ const (
 	NoSupervisorEnv       = "SUB2API_NO_SUPERVISOR"
 	WorkerGenerationEnv   = "SUB2API_WORKER_GENERATION"
 	WorkerReadyTimeoutEnv = "SUB2API_WORKER_READY_TIMEOUT_SECONDS"
-
-	defaultWorkerReadyTimeout = 300 * time.Second
-
-	cmdDrain         = "DRAIN"
-	cmdShutdown      = "SHUTDOWN"
-	cmdForceShutdown = "FORCE_SHUTDOWN"
-
-	evtReady  = "READY"
-	evtReload = "RELOAD"
 )
 
 // ShutdownMode distinguishes a blue-green worker retirement (where the new
@@ -97,14 +88,6 @@ type managedListener struct {
 	stoppedMu      sync.Mutex
 	stopped        bool
 	closeErr       error
-}
-
-func newManagedListener(inner net.Listener) *managedListener {
-	return &managedListener{
-		Listener:       inner,
-		acceptingCh:    make(chan struct{}),
-		releaseServeCh: make(chan struct{}),
-	}
 }
 
 func (l *managedListener) Accept() (net.Conn, error) {
