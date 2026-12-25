@@ -20,9 +20,9 @@
 
 本项目是基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 的社区衍生项目，由本仓库独立维护。桌面安装包、成本功能与更新通道均来自 **rw0104/sub2api-cost-console**；上游项目为它提供网关与管理能力。
 
-**v0.4.16 新增 Ollama Cloud 接入和综合分组跨平台调度，改进 GPT-6.3 Astra 推理与账号计费。Windows x64 安装包内置 Sub2API v0.2.29 和宿主扩展 1.3.35。**
+**v0.4.17 适配 Codex 0.180.0 的请求头和多轮会话，新增 Claude Opus 5.6、Sonnet 5.6 支持和分组 8K 图片定价。Windows x64 安装包内置 Sub2API v0.2.32 和宿主扩展 1.3.36。**
 
-在「账号管理」中编辑 OpenAI 账号，获取官方模型目录。确认其中有 `gpt-6.3-astra` 后再保存映射，并检查分组和渠道是否放行该模型。生成 Codex 配置时，若上游目录包含 6.3 Astra，会优先选用它。上游目录暂时不可用时，控制台仍可显示本地模型列表。已有配置保持不变。[v0.4.16 更新说明](frontend/DESKTOP_RELEASE_NOTES.md)
+在「账号管理」中编辑 OpenAI 账号，获取官方模型目录。确认其中有 `gpt-6.3-astra` 后再保存映射，并检查分组和渠道是否放行该模型。生成 Codex 配置时，若上游目录包含 6.3 Astra，会优先选用它。上游目录暂时不可用时，控制台仍可显示本地模型列表。已有配置保持不变。[v0.4.17 更新说明](frontend/DESKTOP_RELEASE_NOTES.md)
 
 在「账号管理 → 更多操作 → 导入」中选择 Antigravity-Manager，先预览，再验证并手动启用账号。用量栏展示各模型和共享窗口的剩余额度。配额保护默认关闭，可先观察阈值对调度的影响。
 
@@ -51,7 +51,7 @@ gpt-6.1-sol 的 Ultrafast 继续按 6 倍标准价计算，成本算法 1.7.0 �
 
 v0.4.5 的上游 v0.2.19 同步、Codex 0.162+ 基础提示词对齐、冷模型目录缓存修复、官方模型补齐、GPT-6.1 Terra 支持、作用域管理员 API Key 和 Codex `env_key` 接入方式继续保留。
 
-管理员可以安装、配置、启停和卸载插件；开发者可以使用公开 SDK 自行编译、签名和分发。[查看开发指南](docs/PLUGIN_DEVELOPMENT.md)，或从 [v0.4.16 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.16) 下载配套 SDK 与示例。
+管理员可以安装、配置、启停和卸载插件；开发者可以使用公开 SDK 自行编译、签名和分发。[查看开发指南](docs/PLUGIN_DEVELOPMENT.md)，或从 [v0.4.17 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.17) 下载配套 SDK 与示例。
 
 作用域管理员 API Key 的权限目录、响应边界、轮换、IP 限制和 Codex 导入方式见 [管理员 API Key 文档](docs/admin-api-keys.md)。
 
@@ -268,7 +268,7 @@ v0.4.5 的上游 v0.2.19 同步、Codex 0.162+ 基础提示词对齐、冷模型
 | 你想做什么 | 从这里开始 |
 | --- | --- |
 | 开发第一个插件 | [插件开发指南](docs/PLUGIN_DEVELOPMENT.md)：编译、签名、公钥配置、安装、调试和分发 |
-| 下载可以直接编译的 SDK 与示例 | [v0.4.16 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.16)的开发包 ZIP：含 SDK、proto、清单 Schema、示例 UI、打包器及依赖源码 |
+| 下载可以直接编译的 SDK 与示例 | [v0.4.17 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.17)的开发包 ZIP：含 SDK、proto、清单 Schema、示例 UI、打包器及依赖源码 |
 | 限制生成参数或执行请求准入 | [v2 请求预处理示例](backend/pkg/pluginapi/examples/preprocess/README.md) |
 | 自行实现 OpenAI OAuth HTTP/TLS 传输 | [v2 保护传输接口](backend/pkg/pluginapi/docs/protection-transport.md) |
 | 添加配置界面或调用宿主服务 | [UI Bridge](backend/pkg/pluginapi/docs/ui-bridge.md)、[Host API](backend/pkg/pluginapi/docs/host-api.md) |
@@ -396,7 +396,7 @@ v0.4.5 的上游 v0.2.19 同步、Codex 0.162+ 基础提示词对齐、冷模型
 
 ## 版本说明与反馈
 
-桌面 v0.4.16 内置兼容内核 **v0.2.29**、宿主扩展 **1.3.35** 和成本算法 **1.7.0**。内核可独立更新，已安装版本见「版本与更新」。 [v0.4.16 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.16)
+桌面 v0.4.17 内置兼容内核 **v0.2.32**、宿主扩展 **1.3.36** 和成本算法 **1.7.0**。内核可独立更新，已安装版本见「版本与更新」。 [v0.4.17 发布页](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.17)
 
 - [下载最新桌面版](https://github.com/rw0104/sub2api-cost-console/releases/latest)
 - [查看更新记录](https://github.com/rw0104/sub2api-cost-console/releases)
