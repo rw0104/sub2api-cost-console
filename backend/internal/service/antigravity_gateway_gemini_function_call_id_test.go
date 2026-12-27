@@ -107,7 +107,7 @@ func TestAntigravityGatewayService_ForwardGemini_FillsMissingFunctionCallIDs(t *
 	}}}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	account := &Account{

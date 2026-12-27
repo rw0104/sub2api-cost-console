@@ -251,7 +251,7 @@ func TestGatewayMessages_UpstreamCutAfterContentSendsOneErrorEvent(t *testing.T)
 					snapshot, nil, service.NewBillingService(cfg, nil), nil, nil, nil, upstream,
 					service.NewDeferredService(nil, nil, 0), nil, nil, nil, nil, settings, nil, nil, nil, nil, nil, nil,
 				),
-				antigravityGatewayService: service.NewAntigravityGatewayService(nil, nil, snapshot, service.NewAntigravityTokenProvider(nil, nil, nil), nil, upstream, settings, nil),
+				antigravityGatewayService: service.NewAntigravityGatewayService(nil, nil, snapshot, service.NewAntigravityTokenProvider(&agInterruptedAccountRepo{}, nil, nil), nil, upstream, settings, nil),
 				billingCacheService:       billingCache, cfg: cfg, maxAccountSwitches: 1,
 				concurrencyHelper: NewConcurrencyHelper(service.NewConcurrencyService(&fakeConcurrencyCache{}), SSEPingFormatClaude, 0),
 			}

@@ -1142,7 +1142,7 @@ func transformGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime t
 			return
 		}
 		errorEventSent = true
-		_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\":\"%s\"}\n\n", reason)
+		_, _ = c.Writer.WriteString(buildAnthropicStreamErrorSSE(reason, "Upstream request failed"))
 		flusher.Flush()
 	}
 

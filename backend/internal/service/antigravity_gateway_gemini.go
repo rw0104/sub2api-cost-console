@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -492,10 +493,24 @@ handleSuccess:
 // image permission and check the target's own cooldown and quota family.
 // Fallback is a single optional attempt and cannot spend overage credits.
 func antigravityGeminiFallbackAllowed(c *gin.Context, account *Account, body []byte, primary, target string) bool {
-	if !strings.HasPrefix(target, "gemini-") || len(target) == len("gemini-") ||
-		normalizeAntigravityModelName(primary) == normalizeAntigravityModelName(target) ||
+	group := apiKeyGroup(getAPIKeyFromContext(c))
+	if normalizeAntigravityModelName(primary) == normalizeAntigravityModelName(target) ||
 		strings.ContainsAny(target, "* /\\\t\r\n") ||
-		GeminiImageGenerationDenied(apiKeyGroup(getAPIKeyFromContext(c)), body, target) {
+		GeminiImageGenerationDenied(group, body, target) {
+		return false
+	}
+	if strings.HasPrefix(target, "claude-") {
+		// Only the native Antigravity route supports a configured Claude
+		// fallback. Never expand a Gemini or composite group's model scope.
+		native := group != nil && group.Platform == PlatformAntigravity
+		if group == nil && c.Request != nil && c.Request.URL != nil {
+			native = strings.HasPrefix(c.Request.URL.Path, "/antigravity/")
+		}
+		if !native || domain.DefaultAntigravityModelMapping[target] != target ||
+			isGeminiImageGenerationIntent(body, primary) {
+			return false
+		}
+	} else if !strings.HasPrefix(target, "gemini-") || len(target) == len("gemini-") {
 		return false
 	}
 	for _, key := range antigravityModelRateLimitKeys(account, target) {

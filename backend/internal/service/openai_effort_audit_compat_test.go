@@ -20,7 +20,8 @@ func TestRequestedEffortPreservesUltraAlongsidePersistent(t *testing.T) {
 			raw := []byte(tc.body)
 			var parsed map[string]any
 			require.NoError(t, json.Unmarshal(raw, &parsed))
-			model := parsed["model"].(string)
+			model, ok := parsed["model"].(string)
+			require.True(t, ok)
 			effort, pending := InspectRequestedReasoningEffort(raw, model)
 			require.False(t, pending)
 			require.Equal(t, &tc.want, effort)

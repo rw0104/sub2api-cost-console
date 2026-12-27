@@ -97,7 +97,7 @@ func serveAntigravityGeminiModels(t *testing.T, accounts []*service.Account, ups
 	accountRepo := &cachedBillingAccountRepo{accounts: byID}
 	gw := service.NewGatewayService(accountRepo, &fakeGroupRepo{group: group}, &cachedBillingUsageRepo{}, nil, userRepo, nil, nil, nil, cfg, snapshot, nil,
 		service.NewBillingService(cfg, nil), nil, bcs, nil, nil, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	agySvc := service.NewAntigravityGatewayService(accountRepo, nil, snapshot, service.NewAntigravityTokenProvider(accountRepo, nil, nil), nil, upstream, service.NewSettingService(&geminiSignatureSettingRepoStub{}, cfg), nil)
+	agySvc := service.NewAntigravityGatewayService(accountRepo, nil, snapshot, service.NewAntigravityTokenProvider(&agInterruptedAccountRepo{AccountRepository: accountRepo}, nil, nil), nil, upstream, service.NewSettingService(&geminiSignatureSettingRepoStub{}, cfg), nil)
 	h := &GatewayHandler{
 		gatewayService:            gw,
 		antigravityGatewayService: agySvc,

@@ -30,7 +30,7 @@ func newAntigravityGeminiTestEnv(model string, body []byte, settings map[string]
 	upstream := &queuedHTTPUpstreamStub{responses: responses}
 	svc := &AntigravityGatewayService{
 		settingService: NewSettingService(&antigravitySettingRepoStub{values: settings}, &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}),
-		tokenProvider:  &AntigravityTokenProvider{},
+		tokenProvider:  &AntigravityTokenProvider{accountRepo: &antigravityManagerLegacyEligibilityFixture{}},
 		httpUpstream:   upstream,
 	}
 	writer := httptest.NewRecorder()
