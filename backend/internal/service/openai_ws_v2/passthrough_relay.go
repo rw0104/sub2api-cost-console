@@ -89,6 +89,9 @@ type RelayOptions struct {
 	BeforeRelayCancel               func(exit RelayExit)
 	ReadClientFrame                 func(ctx context.Context, clientConn FrameConn) (coderws.MessageType, []byte, error)
 	OnTrace                         func(event RelayTraceEvent)
+	// OnTurnEvent observes text events after replay suppression and before
+	// OnTurnComplete, including the final event of each turn.
+	OnTurnEvent func(payload []byte)
 	// IsFirstTokenEvent decides which upstream event marks the first token.
 	// Nil keeps the built-in delta-based rule.
 	IsFirstTokenEvent func(eventType string, message []byte) bool
@@ -122,6 +125,7 @@ type relayState struct {
 	activeTurn              *relayTurnTiming
 	pendingBareError        *observedUpstreamEvent
 	isFirstTokenEvent       func(eventType string, message []byte) bool
+	onTurnEvent             func(payload []byte)
 }
 
 type relayExitSignal struct {
@@ -187,7 +191,11 @@ func Relay(
 		firstMessageType = coderws.MessageText
 	}
 	startAt := nowFn()
-	state := &relayState{requestModel: result.RequestModel, isFirstTokenEvent: options.IsFirstTokenEvent}
+	state := &relayState{
+		requestModel:      result.RequestModel,
+		isFirstTokenEvent: options.IsFirstTokenEvent,
+		onTurnEvent:       options.OnTurnEvent,
+	}
 	if isClientResponseCreateFrame(firstMessageType, firstClientMessage) {
 		firstTurnStartedAt := options.FirstTurnStartedAt
 		if firstTurnStartedAt.IsZero() {
@@ -791,6 +799,9 @@ func observeUpstreamMessage(
 		if ms >= 0 {
 			state.firstTokenMs = &ms
 		}
+	}
+	if state.onTurnEvent != nil {
+		state.onTurnEvent(message)
 	}
 	parsedUsage := parseUsageAndAccumulate(state, message, eventType, onUsageParseFailure)
 	observed := observedUpstreamEvent{

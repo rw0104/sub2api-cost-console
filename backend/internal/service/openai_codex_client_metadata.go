@@ -24,6 +24,10 @@ func (s *OpenAIGatewayService) newResponsesHTTPPost(ctx context.Context, account
 	if err != nil {
 		return nil, fmt.Errorf("filter HTTP client metadata: %w", err)
 	}
+	body, err = filterMappedGPT55LiteMetadata(account, body)
+	if err != nil {
+		return nil, err
+	}
 	ctx = s.withProtectionOriginal(ctx, account, body)
 	return http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 }

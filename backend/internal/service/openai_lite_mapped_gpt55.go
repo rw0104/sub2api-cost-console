@@ -1,9 +1,7 @@
 package service
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -11,32 +9,26 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// The account mapping changes the model, not the upstream capability header.
-// Apply at the final HTTP request boundary, after account/model resolution.
-// Never mutate the ingress headers/body: failover may select a native account.
-func applyMappedGPT55LiteCompatibility(req *http.Request, account *Account, body []byte) error {
-	if req == nil || account == nil || !account.IsOpenAIOAuthLike() {
-		return nil
+func mappedGPT55RequiresFullResponses(account *Account, body []byte) bool {
+	return account != nil && account.IsOpenAIOAuthLike() && strings.TrimSpace(gjson.GetBytes(body, "model").String()) == "gpt-5.5"
+}
+
+// Filter the outbound copy before taking the plugin snapshot. Rebuilding the
+// body from ingress later would restore the WS-only client session on retries.
+func filterMappedGPT55LiteMetadata(account *Account, body []byte) ([]byte, error) {
+	if !isOpenAIResponsesLiteWebSocketPayload(body) || !mappedGPT55RequiresFullResponses(account, body) {
+		return body, nil
 	}
-	if strings.TrimSpace(gjson.GetBytes(body, "model").String()) != "gpt-5.5" {
-		return nil
+	filtered, err := sjson.DeleteBytes(body, "client_metadata."+responsesLiteWSMetadataKey)
+	if err != nil {
+		return nil, fmt.Errorf("remove mapped GPT-5.5 Lite metadata: %w", err)
 	}
-	if !isOpenAIResponsesLiteHeader(req.Header.Get(responsesLiteHeader)) && !isOpenAIResponsesLiteWebSocketPayload(body) {
-		return nil
+	return filtered, nil
+}
+
+// The HTTP bridge can re-add the header after building the request.
+func applyMappedGPT55LiteCompatibility(req *http.Request, account *Account, body []byte) {
+	if req != nil && isOpenAIResponsesLiteHeader(req.Header.Get(responsesLiteHeader)) && mappedGPT55RequiresFullResponses(account, body) {
+		req.Header.Del(responsesLiteHeader)
 	}
-	// The Codex non-Lite endpoint accepts additional_tools, namespaces and
-	// reasoning.context=all_turns. Preserve them and all history/tool results.
-	if isOpenAIResponsesLiteWebSocketPayload(body) {
-		var err error
-		body, err = sjson.DeleteBytes(body, "client_metadata."+responsesLiteWSMetadataKey)
-		if err != nil {
-			return fmt.Errorf("remove mapped GPT-5.5 Lite metadata: %w", err)
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		req.ContentLength = int64(len(body))
-		savedBody := append([]byte(nil), body...)
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(savedBody)), nil }
-	}
-	req.Header.Del(responsesLiteHeader)
-	return nil
 }

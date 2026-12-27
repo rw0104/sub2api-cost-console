@@ -1,14 +1,12 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -36,10 +34,10 @@ func TestMappedGPT55LiteCompatibility(t *testing.T) {
 				a.Credentials["model_mapping"] = map[string]any{"gpt-5.6-sol": "gpt-5.5"}
 			}
 			body := []byte(`{"model":"` + tc.model + `","input":[{"type":"additional_tools","role":"developer","tools":[]},{"type":"function_call_output","call_id":"call1","output":"12345678901234567890"}],"reasoning":{"context":"all_turns"},"client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true","keep":"yes"}}`)
-			r, err := http.NewRequest("POST", "http://localhost", bytes.NewReader(body))
+			r, err := (&OpenAIGatewayService{}).newResponsesHTTPPost(context.Background(), a, "http://localhost", body)
 			require.NoError(t, err)
 			r.Header.Set(responsesLiteHeader, "true")
-			require.NoError(t, applyMappedGPT55LiteCompatibility(r, a, body))
+			applyMappedGPT55LiteCompatibility(r, a, body)
 			require.Equal(t, tc.wantLite, isOpenAIResponsesLiteHeader(r.Header.Get(responsesLiteHeader)))
 			got, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
@@ -68,9 +66,10 @@ func TestMappedGPT55LiteBuildersPreserveIngressForFailover(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
 		c.Request.Header.Set(responsesLiteHeader, "true")
-		s := &OpenAIGatewayService{cfg: &config.Config{}}
+		plugin := newBaselineProbePlugin(t, baselineProbeReply{}, 12)
+		s := newBaselineProbeService(newBaselineProbeUpstream(), plugin)
 		a := &Account{ID: 12, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.6-sol": "gpt-5.5"}}}
-		body := []byte(`{"model":"gpt-5.5","stream":true,"input":[]}`)
+		body := []byte(`{"model":"gpt-5.5","stream":true,"input":[],"client_metadata":{"ws_request_header_oai_client_session":"private","ws_request_header_x_openai_internal_codex_responses_lite":"true","keep":"yes"}}`)
 		var r *http.Request
 		var err error
 		if passthrough {
@@ -81,6 +80,16 @@ func TestMappedGPT55LiteBuildersPreserveIngressForFailover(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, r.Header.Get(responsesLiteHeader))
 		require.Equal(t, "true", c.GetHeader(responsesLiteHeader))
+		sent, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(sent, "client_metadata."+codexWSClientSessionKey).Exists())
+		require.False(t, isOpenAIResponsesLiteWebSocketPayload(sent))
+		require.Equal(t, "yes", gjson.GetBytes(sent, "client_metadata.keep").String())
+		original, ok := r.Context().Value(pluginProtectionOriginalKey{}).(pluginProtectionOriginal)
+		require.True(t, ok)
+		require.Equal(t, sent, original.body)
+		require.True(t, isOpenAIResponsesLiteWebSocketPayload(body))
+		require.Equal(t, "private", gjson.GetBytes(body, "client_metadata."+codexWSClientSessionKey).String())
 		a.ID = 14
 		body = []byte(`{"model":"gpt-6-astra","stream":true,"input":[]}`)
 		if passthrough {

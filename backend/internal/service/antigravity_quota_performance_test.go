@@ -4,7 +4,6 @@ package service
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,7 +41,7 @@ type quotaPerfUpstream struct {
 func (u *quotaPerfUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 	u.preSend = time.Since(u.started)
 	u.calls++
-	request, err := io.ReadAll(req.Body)
+	request, err := readUpstreamRequestBody(req)
 	_ = req.Body.Close()
 	if err != nil || accountID <= 0 || gjson.GetBytes(request, "model").String() != quotaPerfModel {
 		return nil, fmt.Errorf("unexpected outbound request")

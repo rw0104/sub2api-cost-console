@@ -219,6 +219,11 @@ func calculatePerRequestStatsCost(pricing *ChannelModelPricing, requestCount int
 	if pricing.PerRequestPrice == nil || *pricing.PerRequestPrice <= 0 {
 		return nil
 	}
+	// A measured zero is authoritative only for per-image rules. Other
+	// per-request rules still charge for the request that produced no images.
+	if requestCount == 0 && pricing.BillingMode != BillingModeImage {
+		requestCount = 1
+	}
 	cost := *pricing.PerRequestPrice * float64(requestCount)
 	return &cost
 }
@@ -285,24 +290,9 @@ func applyAccountStatsCost(
 	longContextPricingEnabled bool,
 	upstreamPriceFactor float64,
 ) {
-	model := upstreamModel
-	if model == "" {
-		model = requestedModel
-	}
-	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
-		requestCount = usageLog.ImageCount
-	}
-	serviceTier := ""
-	reasoningEffort := ""
-	if usageLog != nil && usageLog.ServiceTier != nil {
-		serviceTier = *usageLog.ServiceTier
-	}
-	if usageLog != nil && usageLog.ReasoningEffort != nil {
-		reasoningEffort = *usageLog.ReasoningEffort
-	}
-	usageLog.AccountStatsCost = resolveAccountStatsCost(
-		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+	applyAccountStatsCostWithTurns(
+		ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel,
+		tokens, nil, max(1, usageLog.ImageCount), totalCost, pricingAt, longContextPricingEnabled, upstreamPriceFactor,
 	)
 }
 
@@ -318,32 +308,15 @@ func applyAccountStatsCostWithTurns(
 	upstreamModel, requestedModel string,
 	tokens UsageTokens,
 	turnUsages []OpenAIUsage,
+	requestCount int,
 	totalCost float64,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
 	upstreamPriceFactor float64,
 ) {
-	if len(turnUsages) == 0 {
-		applyAccountStatsCost(
-			ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel,
-			tokens, totalCost, pricingAt, longContextPricingEnabled, upstreamPriceFactor,
-		)
-		return
-	}
 	model := upstreamModel
 	if model == "" {
 		model = requestedModel
-	}
-	if cs == nil || model == "" {
-		return
-	}
-	channel, err := cs.GetChannelForGroup(ctx, groupID)
-	if err != nil || channel == nil {
-		return
-	}
-	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
-		requestCount = usageLog.ImageCount
 	}
 	serviceTier := ""
 	reasoningEffort := ""
@@ -352,6 +325,19 @@ func applyAccountStatsCostWithTurns(
 	}
 	if usageLog != nil && usageLog.ReasoningEffort != nil {
 		reasoningEffort = *usageLog.ReasoningEffort
+	}
+	if len(turnUsages) == 0 {
+		usageLog.AccountStatsCost = resolveAccountStatsCost(
+			ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+		)
+		return
+	}
+	if cs == nil || model == "" {
+		return
+	}
+	channel, err := cs.GetChannelForGroup(ctx, groupID)
+	if err != nil || channel == nil {
+		return
 	}
 	platform := cs.GetGroupPlatform(ctx, groupID)
 

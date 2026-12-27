@@ -7,6 +7,7 @@ import (
 
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestRelayDuplicateTerminalAllowsSameIDAfterNewRequest(t *testing.T) {
@@ -16,6 +17,7 @@ func TestRelayDuplicateTerminalAllowsSameIDAfterNewRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	turns := make(chan RelayTurnResult, 4)
+	var metered []int64
 	type outcome struct {
 		result RelayResult
 		exit   *RelayExit
@@ -24,6 +26,11 @@ func TestRelayDuplicateTerminalAllowsSameIDAfterNewRequest(t *testing.T) {
 	request := []byte(`{"type":"response.create","model":"gpt-6-luna","input":[]}`)
 	go func() {
 		result, exit := Relay(ctx, client, upstream, request, RelayOptions{
+			OnTurnEvent: func(payload []byte) {
+				if count := gjson.GetBytes(payload, "response.usage.input_tokens"); count.Exists() {
+					metered = append(metered, count.Int())
+				}
+			},
 			OnTurnComplete: func(turn RelayTurnResult) { turns <- turn },
 		})
 		done <- outcome{result: result, exit: exit}
@@ -60,6 +67,7 @@ func TestRelayDuplicateTerminalAllowsSameIDAfterNewRequest(t *testing.T) {
 	select {
 	case result := <-done:
 		require.Nil(t, result.exit)
+		require.Equal(t, []int64{13, 4}, metered, "only the two accepted terminals may reach metering")
 		require.Equal(t, 17, result.result.Usage.InputTokens)
 		require.Equal(t, 7, result.result.Usage.OutputTokens)
 		require.Equal(t, 10, result.result.Usage.CacheCreationInputTokens)
@@ -71,7 +79,10 @@ func TestRelayDuplicateTerminalAllowsSameIDAfterNewRequest(t *testing.T) {
 
 func TestRelayDuplicateTerminalDoesNotResurrectOrCorruptTurn(t *testing.T) {
 	t.Parallel()
-	state := &relayState{}
+	var metered []string
+	state := &relayState{onTurnEvent: func(payload []byte) {
+		metered = append(metered, gjson.GetBytes(payload, "response.id").String())
+	}}
 	now := time.Unix(10, 0)
 	observe := func(payload string) observedUpstreamEvent {
 		return observeUpstreamMessage(state, []byte(payload), now, func() time.Time { return now }, nil)
@@ -91,4 +102,5 @@ func TestRelayDuplicateTerminalDoesNotResurrectOrCorruptTurn(t *testing.T) {
 	require.Equal(t, Usage{}, state.turnUsage)
 	require.True(t, observe(`{"type":"response.completed","response":{"id":"resp_new","usage":{"input_tokens":4,"output_tokens":2}}}`).terminal)
 	require.Equal(t, Usage{InputTokens: 17, OutputTokens: 7}, state.usage)
+	require.Equal(t, []string{"resp_old", "resp_new", "resp_new"}, metered)
 }

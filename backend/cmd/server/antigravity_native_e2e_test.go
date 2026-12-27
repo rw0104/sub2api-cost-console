@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -152,7 +153,15 @@ func (u *nativeAntigravityUpstream) Do(req *http.Request, proxy string, accountI
 	u.mu.Lock()
 	model, marker := u.expectedModel, u.expectedMarker
 	u.mu.Unlock()
-	body, err := io.ReadAll(io.LimitReader(req.Body, 1<<20))
+	if req.Header.Get("Content-Encoding") != "gzip" {
+		return u.reject("expected gzip inference body")
+	}
+	reader, err := gzip.NewReader(req.Body)
+	if err != nil {
+		return u.reject("invalid gzip inference body")
+	}
+	defer func() { _ = reader.Close() }()
+	body, err := io.ReadAll(io.LimitReader(reader, 1<<20))
 	if err != nil || model == "" || marker == "" || gjson.GetBytes(body, "model").String() != model ||
 		gjson.GetBytes(body, "project").String() != nativeProject || !bytes.Contains(body, []byte(marker)) {
 		return u.reject("wrong project, model or message")
