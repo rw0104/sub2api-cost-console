@@ -20,6 +20,7 @@
 
 - 保留 Codex 0.180.0 元数据和 Ultra 兼容处理。授权账号的 HTTP 转发仍按每次尝试生成保护传输快照。插件协议继续兼容 V1/V2，七项必需能力保持不变。
 - OpenAI 在获取并发名额后重新核对账号状态和利润条件。配置跨主机过滤重试后，目标、计费倍率或模型映射发生变化会阻止重放。
+- Antigravity 原生文本请求在管理员开启模型回退后可回退到目录中受支持的 Claude 模型，保留真实思考签名，并继续检查冷却和配额。综合分组、Gemini 分组和图片请求不因此扩大路由范围。
 
 ## 升级行为
 
@@ -31,10 +32,12 @@
 
 ## 验证结果
 
-本说明对应候选版本。正式构建与验收状态以[本项目的 CI 记录](https://github.com/rw0104/sub2api-cost-console/actions)和[发布页](https://github.com/rw0104/sub2api-cost-console/releases)为准。
+已使用隔离数据库和受控上游验证旧库迁移、零出图计费、WebSocket 重复结束帧、插件路由及升级回滚，并验证 Windows 托盘恢复。真实供应商的权限和额度以账号返回为准。[本版构建与测试记录](https://github.com/rw0104/sub2api-cost-console/actions?query=branch%3Av0.4.18)
+
+Windows 10 / 11 x64 用户可在「版本与更新」中升级桌面或独立更新兼容内核，也可退出程序后运行 [v0.4.18 安装器](https://github.com/rw0104/sub2api-cost-console/releases/download/v0.4.18/Sub2API.Cost.Console_0.4.18_x64-setup.exe)。仅更新内核不会替换桌面程序。
 
 ## 回滚说明
 
 回退到 [v0.4.17](https://github.com/rw0104/sub2api-cost-console/releases/tag/v0.4.17) 前，暂停依赖新计费规则和重试策略的流量，等待在途请求结束并备份数据。退出控制台后安装旧版本，在「版本与更新」核对实际运行的内核和扩展。回退桌面不会撤销数据库迁移。恢复流量前请复核配置、风控和插件状态。
 
-QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/main/docs/PLUGIN_DEVELOPMENT.md)
+QQ 用户交流群 **960663114**。[插件开发指南](https://github.com/rw0104/sub2api-cost-console/blob/v0.4.18/docs/PLUGIN_DEVELOPMENT.md)
