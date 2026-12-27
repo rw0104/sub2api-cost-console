@@ -289,8 +289,9 @@ func TestCCodexSignedAccountRouteReuse(t *testing.T) {
 		_, err = save(next)
 		require.NoError(t, err)
 	}
-	_, err = command(map[string]any{"operation": "verify_nodes", "session_id": aSession, "route_ids": []string{route}})
+	verification, err := command(map[string]any{"operation": "verify_nodes", "session_id": aSession, "route_ids": []string{route}})
 	require.NoError(t, err)
+	require.Empty(t, object(verification["core_report"])["error_code"])
 	wait := func(predicate func(map[string]any) bool) map[string]any {
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
@@ -305,6 +306,11 @@ func TestCCodexSignedAccountRouteReuse(t *testing.T) {
 	}
 	var sourceResult string
 	wait(func(r map[string]any) bool {
+		// Status is cached and empty lists are omitted until the first job
+		// is published. A present field must still be a well-formed array.
+		if _, ok := r["node_verifications"]; !ok {
+			return false
+		}
 		for _, raw := range array(r["node_verifications"]) {
 			v := object(raw)
 			if v["session_id"] == aSession && v["state"] == "completed" {
@@ -362,6 +368,9 @@ func TestCCodexSignedAccountRouteReuse(t *testing.T) {
 		return ""
 	}
 	jobRow := func(r map[string]any, id string) map[string]any {
+		if _, ok := r["account_route_jobs"]; !ok {
+			return nil
+		}
 		for _, raw := range array(r["account_route_jobs"]) {
 			j := object(raw)
 			if j["id"] == id {
@@ -417,14 +426,20 @@ func TestCCodexSignedAccountRouteReuse(t *testing.T) {
 	require.Equal(t, 2, counts["B/gpt-6-astra/probe"], "rejected and accepted verification only; saving the same stable binding must preserve B state")
 	require.Equal(t, 1, counts["B/gpt-5.6-sol/probe"], "B's other model must retain its independent active state")
 	countsMu.Unlock()
-	report = getReport()
 	var revision string
-	for _, raw := range array(report["account_bindings"]) {
-		v := object(raw)
-		if v["account_id"] == float64(42) && v["model"] == "gpt-6-astra" {
-			revision = text(v["revision"])
+	wait(func(r map[string]any) bool {
+		if _, ok := r["account_bindings"]; !ok {
+			return false
 		}
-	}
+		for _, raw := range array(r["account_bindings"]) {
+			v := object(raw)
+			if v["account_id"] == float64(42) && v["model"] == "gpt-6-astra" {
+				revision = text(v["revision"])
+				return true
+			}
+		}
+		return false
+	})
 	require.NotEmpty(t, revision)
 	out, err = command(map[string]any{"operation": "remove_account_route_binding", "account_id": 42, "model": "gpt-6-astra", "expected_binding_revision": ""})
 	require.NoError(t, err)
